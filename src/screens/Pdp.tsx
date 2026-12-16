@@ -153,11 +153,7 @@ export default function Pdp({ productId }: { productId: string }) {
           </div>
         </div>
 
-        <p className="pdp__desc">
-          Легендарный крем {p.brand} с клинически доказанным действием — теперь и для тела! Вдохновлённый
-          культовым кремом для лица, помогает бороться с видимыми признаками старения и дарит заметно более
-          мягкую, увлажнённую и сияющую кожу.
-        </p>
+        <p className="pdp__desc">{p.why[0] ?? p.pros.join(' · ')}</p>
         <div className="shop__pad" />
       </div>
 

@@ -29,7 +29,7 @@ import { noOrphan } from '../lib/copy';
 /* ------------------------------------------------------------ favorites */
 
 export function Favorites() {
-  const { push, openSheet, setChatContext, setConversation, resetChat, favorites } = useStore();
+  const { push, openSheet, setChatContext, setConversation, resetChat, addToCart } = useStore();
   const ids = ['frangipani', 'clarins', 'procollagen'];
 
   const openAi = () => {
@@ -55,8 +55,8 @@ export function Favorites() {
       <div className="shop__scroll scroll">
         <h1 className="shop__h1">избранное</h1>
         <div className="tabs">
-          <button className="tabs__item tabs__item--on">
-            все продукты <span>/ {611 + favorites.length}</span>
+          <button className="tabs__item tabs__item--on" type="button">
+            все продукты <span>/ 611</span>
           </button>
           <button className="tabs__item">
             вишлисты <span>/ 0</span>
@@ -81,7 +81,7 @@ export function Favorites() {
           <button className="press" aria-label="Фильтры">
             <Sliders />
           </button>
-          <div className="filters__count t-body-14">{611 + favorites.length} продуктов</div>
+          <div className="filters__count t-body-14">611 продуктов</div>
         </div>
 
         <div className="chips-row hscroll">
@@ -100,7 +100,7 @@ export function Favorites() {
               productId={id}
               width={166}
               onOpen={() => push({ name: 'pdp', productId: id })}
-              onAdd={() => push({ name: 'pdp', productId: id })}
+              onAdd={() => addToCart(id)}
             />
           ))}
         </div>
@@ -127,6 +127,15 @@ export function Search() {
 
   const suggestions = ['крем для лица', 'крем для лица увлажняющий', 'крем для тела', 'крем для рук', 'крем для кожи вокруг глаз'];
   const brands = ['FOR ME BY GOLD APPLE', 'TIGI BED HEAD', 'RATED GREEN'];
+  const normalizedQuery = q.trim().toLocaleLowerCase('ru-RU');
+  const queryTokens = normalizedQuery.split(/\s+/).filter((token) => token && !['для', 'и', 'на', 'с'].includes(token));
+  const matchingProducts = queryTokens.length
+    ? Object.values(PRODUCTS).filter((product) => {
+        const searchable = `${product.brand} ${product.name} ${product.category}`.toLocaleLowerCase('ru-RU');
+        return queryTokens.every((token) => searchable.includes(token));
+      })
+    : [];
+  const showSuggestedQueries = normalizedQuery === 'крем';
 
   // The search query is a request in itself, so it pre-fills the slots.
   const openAi = () => {
@@ -153,7 +162,19 @@ export function Search() {
       </div>
 
       <div className="search-field">
-        <input value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setKb(true)} />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onFocus={() => setKb(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (matchingProducts[0]) push({ name: 'pdp', productId: matchingProducts[0].id });
+              else setKb(false);
+            }
+          }}
+          aria-label="Поиск продуктов"
+        />
         <button className="search-field__clear press" onClick={() => setQ('')} aria-label="Очистить">
           <Close size={16} color="#fff" />
         </button>
@@ -168,10 +189,20 @@ export function Search() {
       </div>
 
       <div className="search-list scroll" style={{ paddingBottom: live ? 120 : kb ? 360 : 120 }}>
-        {suggestions.map((s) => (
-          <button key={s} className="search-list__row press" onClick={() => push({ name: 'pdp', productId: 'frangipani' })}>
-            <b>крем</b>
-            {s.slice(4)}
+        {showSuggestedQueries ? suggestions.map((s) => (
+          <button key={s} className="search-list__row press" onClick={() => setQ(s)}>
+            <b>крем</b>{s.slice(4)}
+          </button>
+        )) : matchingProducts.length ? matchingProducts.slice(0, 5).map((product) => (
+          <button key={product.id} className="search-list__row press" onClick={() => push({ name: 'pdp', productId: product.id })}>
+            <b>{product.brand}</b>
+            {' '}{product.name.replace(new RegExp(product.brand, 'i'), '').trim()}
+          </button>
+        )) : normalizedQuery ? (
+          <div className="cart__empty t-body-16">по запросу «{q}» ничего не найдено</div>
+        ) : suggestions.map((s) => (
+          <button key={s} className="search-list__row press" onClick={() => setQ(s)}>
+            <b>крем</b>{s.slice(4)}
           </button>
         ))}
         <div className="search-list__brands">
@@ -225,7 +256,7 @@ export function Cart() {
         <div className="cart__head">
           <h1 className="shop__h1 shop__h1--tight">корзина</h1>
           <div className="cart__head-actions">
-            <button className="press" aria-label="Удалить">
+            <button className="press" onClick={() => cart.forEach((line) => setQty(line.productId, 0))} aria-label="Очистить корзину" disabled={!cart.length}>
               <Trash />
             </button>
             <button className="press" aria-label="Поделиться">

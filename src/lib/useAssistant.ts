@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { runAction, runFreeText, type Ctx } from './ai';
 import { LOADING_MS, isResultTurn } from './loading';
 import { useStore } from './store';
@@ -15,17 +15,30 @@ function navDelay(messages: { kind: string }[]): number {
  */
 export function useAssistant() {
   const { profile, conversation, chatContext, applyTurn, push, addToCart, setProfile } = useStore();
+  const navigationTimers = useRef<number[]>([]);
+
+  useEffect(() => () => navigationTimers.current.forEach(window.clearTimeout), []);
 
   const run = useCallback(
     (action: string, value?: string) => {
+      // A newer choice supersedes a delayed PDP/cart handoff from the old one.
+      navigationTimers.current.forEach(window.clearTimeout);
+      navigationTimers.current = [];
       const ctx: Ctx = { profile, conv: conversation, chatContext };
       const turn = runAction(action, value, ctx);
       applyTurn(turn);
       const delay = navDelay(turn.messages);
 
       const [head, id] = action.split(':');
+      const navigateLater = (route: Parameters<typeof push>[0]) => {
+        const timer = window.setTimeout(() => {
+          navigationTimers.current = navigationTimers.current.filter((item) => item !== timer);
+          push(route);
+        }, delay);
+        navigationTimers.current.push(timer);
+      };
       if (!id) {
-        if (head === 'profile') window.setTimeout(() => push({ name: 'profile' }), delay);
+        if (head === 'profile') navigateLater({ name: 'profile' });
         return;
       }
 
@@ -33,8 +46,8 @@ export function useAssistant() {
       if (head === 'open' || head === 'add' || head === 'repeat') {
         setProfile({ viewed: Array.from(new Set([...profile.viewed, id])) });
       }
-      if (head === 'open') window.setTimeout(() => push({ name: 'pdp', productId: id }), delay);
-      if (head === 'repeat') window.setTimeout(() => push({ name: 'cart' }), delay);
+      if (head === 'open') navigateLater({ name: 'pdp', productId: id });
+      if (head === 'repeat') navigateLater({ name: 'cart' });
     },
     [profile, conversation, chatContext, applyTurn, push, addToCart, setProfile],
   );

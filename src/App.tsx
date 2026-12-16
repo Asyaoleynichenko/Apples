@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, type Variants } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig, type Variants } from 'framer-motion';
 import { useLiveShell } from './lib/shell';
 import { useHScrollDrag } from './lib/hscroll';
 import { asset } from './lib/asset';
@@ -171,8 +171,10 @@ function Device() {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <Device />
-    </StoreProvider>
+    <MotionConfig reducedMotion="user">
+      <StoreProvider>
+        <Device />
+      </StoreProvider>
+    </MotionConfig>
   );
 }
