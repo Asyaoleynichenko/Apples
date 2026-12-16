@@ -80,6 +80,22 @@ export default function Chat() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  const started = chat.length > 0;
+  const hasReplies = quickReplies.length > 0;
+
+  // Let messages scroll behind the glass, but always leave room for the last line.
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const panel = panelRef.current;
+    if (!started || !scroll || !panel) return;
+    const measure = () => scroll.style.setProperty('--panel-height', panel.offsetHeight + 'px');
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [started, hasReplies]);
+
   const lastId = chat.at(-1)?.id;
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -122,7 +138,6 @@ export default function Chat() {
 
   const onQuickReply = (r: QuickReply) => run(r.action, r.value, r.label);
 
-  const started = chat.length > 0;
   const opening = openingLine(chatContext);
   const starters =
     chatContext.from === 'pdp'
@@ -267,7 +282,7 @@ export default function Chat() {
         )}
       </div>
 
-      <div className="bottom-container">
+      <div className="bottom-container" ref={panelRef}>
         {started && (
           <QuickReplies title="Быстрые ответы" replies={quickReplies} onPick={onQuickReply} />
         )}

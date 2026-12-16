@@ -97,7 +97,8 @@
 .screen.chat.chat--started .chat-scroll {
   padding-top: 64px;
   /* Keep the last line of the newest message clear at the end of the scroll. */
-  padding-bottom: 28px;
+  padding-bottom: calc(var(--panel-height, 0px) + 4px);
+  scroll-padding-bottom: var(--panel-height, 0px);
 }
 .chat-header__close {
   width: var(--tap);
@@ -214,7 +215,8 @@
   background: #fff;
 }
 .screen.chat.chat--started .bottom-container {
-  margin-top: calc(-1 * var(--chat-fade));
+  position: absolute;
+  inset: auto 0 0;
   padding-top: var(--chat-fade);
   padding-bottom: 16px;
   background: none;
@@ -227,27 +229,52 @@
   pointer-events: auto;
 }
 
-/* Only the two edges sample the scrolling content. The controls stay sharp. */
+/* Overlapping blur ramps leave the top clear and settle to white above the input. */
+.chat--started .bottom-container::before,
+.chat--started .bottom-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.chat--started .bottom-container::after {
+  background: linear-gradient(to bottom, transparent, #ffffffbf var(--chat-fade), white 50%);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and
+          ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
+  .chat--started .bottom-container::before {
+    height: calc(var(--chat-fade) + 52px);
+    --panel-blur: blur(3px);
+    --panel-mask: linear-gradient(transparent, #0002 8%, #0009 21%, black 35%, black 65%, transparent);
+  }
+  .chat--started .bottom-container::after {
+    --panel-blur: blur(20px);
+    --panel-mask: linear-gradient(transparent 6px, #0002 14px, #0009 26px, #000e 42px, black 55px);
+    background: linear-gradient(to bottom, transparent, #ffffff59 var(--chat-fade),
+      #ffffffa6 55px, #ffffffed 90px, white 112px);
+  }
+  .chat--started .bottom-container::before,
+  .chat--started .bottom-container::after {
+    -webkit-backdrop-filter: var(--panel-blur);
+    backdrop-filter: var(--panel-blur);
+    -webkit-mask-image: var(--panel-mask);
+    mask-image: var(--panel-mask);
+  }
+}
+
 .chat--started .chat-header {
   --glass-direction: to top;
   --glass-height: 64px;
 }
-.chat--started .bottom-container {
-  --glass-direction: to bottom;
-  /* Leave the upper quarter clear before the blur and white tint fade in. */
-  --glass-start: calc(var(--chat-fade) * 0.25);
-  /* Cover the scroll clip even when the desktop phone is scaled fractionally. */
-  --glass-height: calc(var(--chat-fade) + 3px);
-}
-.chat--started :is(.chat-header, .bottom-container)::before,
-.chat--started :is(.chat-header, .bottom-container)::after {
+.chat--started .chat-header::before,
+.chat--started .chat-header::after {
   position: absolute;
-  inset: var(--glass-start, 0px) 0 auto;
-  height: calc(var(--glass-height) - var(--glass-start, 0px));
+  inset: 0 0 auto;
+  height: var(--glass-height);
   z-index: -1;
   pointer-events: none;
 }
-.chat--started :is(.chat-header, .bottom-container)::before {
+.chat--started .chat-header::before {
   content: '';
   background: linear-gradient(
     var(--glass-direction),
@@ -257,7 +284,7 @@
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and
           ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
-  .chat--started :is(.chat-header, .bottom-container)::before {
+  .chat--started .chat-header::before {
     background: none;
     --glass-blur: blur(2px);
     /* Ease into each blur radius so no single line marks the start of the glass. */
@@ -268,7 +295,7 @@
       #000000fa 72%, #000 80%
     );
   }
-  .chat--started :is(.chat-header, .bottom-container)::after {
+  .chat--started .chat-header::after {
     content: '';
     background: linear-gradient(
       var(--glass-direction),
@@ -283,8 +310,8 @@
       #000000f7 80%, #000 88%
     );
   }
-  .chat--started :is(.chat-header, .bottom-container)::before,
-  .chat--started :is(.chat-header, .bottom-container)::after {
+  .chat--started .chat-header::before,
+  .chat--started .chat-header::after {
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     -webkit-mask-image: var(--glass-mask);
