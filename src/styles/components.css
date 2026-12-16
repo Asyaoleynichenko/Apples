@@ -1220,44 +1220,141 @@
   font-weight: 500;
 }
 
-.rt__row {
-  display: flex;
-  align-items: center;
+/* Morning and evening routines */
+.rt {
+  width: min(560px, calc(100% - 32px));
+  margin-inline: 16px;
+  display: grid;
   gap: 12px;
   text-align: left;
-  width: 100%;
-  padding: 4px 0;
 }
-.rt__row--empty {
-  opacity: 0.55;
+.rt__period {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(var(--tint), var(--surface) 84px);
+}
+.rt__period--am {
+  --tint: #fff8e8;
+}
+.rt__period--pm {
+  --tint: #f5f0ff;
+}
+.rt__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.rt__head h3 {
+  margin: 0;
+}
+.rt__head span {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+}
+.rt__steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rt__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+}
+.rt__step:not(:last-child) {
+  padding-bottom: 16px;
+}
+.rt__step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 12.5px;
+  top: 28px;
+  bottom: 4px;
+  width: 1px;
+  background: #e4e4e4;
 }
 .rt__num {
-  width: 16px;
-  flex: 0 0 16px;
-  color: var(--text-muted);
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--input-bg);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.rt__img {
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
-  object-fit: cover;
-  background: var(--tile);
+.rt__copy {
+  overflow-wrap: anywhere;
 }
-.rt__text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
+.rt__note {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  text-wrap: pretty;
 }
-.rt__text > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rt__note::first-letter {
+  text-transform: uppercase;
+}
+.rt__product {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 10px 10px 4px;
+  text-align: left;
+  background: #f1f1f1;
+  border-radius: var(--radius-md);
+}
+.rt__product img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  mix-blend-mode: darken;
+  border-radius: var(--radius-sm);
+}
+.rt__details {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  line-height: 18px;
+  text-wrap: pretty;
+}
+.rt__details strong {
+  font-weight: 600;
 }
 .rt__price {
-  flex: 0 0 auto;
+  font-size: 16px;
+  line-height: 20px;
   font-weight: 600;
+  white-space: nowrap;
+}
+.rt__product svg {
+  color: var(--text-muted);
+  transition: transform 180ms var(--ease);
+}
+@media (hover: hover) {
+  .rt__product:hover svg {
+    transform: translateX(2px);
+  }
+}
+@media (max-width: 360px) {
+  .rt__period {
+    padding: 14px 12px;
+  }
+  .rt__product {
+    grid-template-columns: 48px minmax(0, 1fr) 16px;
+    gap: 6px;
+    padding-right: 8px;
+  }
 }
 
 /* BEST MATCH sits in the same badge strip as the sale and HIT flags. */

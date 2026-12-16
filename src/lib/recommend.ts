@@ -306,36 +306,37 @@ export function buildRoutine(profile: BeautyProfile) {
   const cream = [...CATALOG]
     .filter((p) => p.routineStep === 'cream' && p.skinTypes.includes(skin))
     .sort((a, b) => a.price - b.price)[0];
+  const moistureStep = cream?.category.includes('ТЕЛА') ? 'Увлажнение тела' : 'Увлажнение';
 
   return [
     {
       time: 'am' as const,
-      step: 'очищение',
+      step: 'Очищение',
       productId: cleanser?.id,
-      note: cleanser ? `${cleanser.textureLabel}, ${cleanser.fragranceLabel}` : '',
+      note: cleanser ? `${cleanser.textureLabel} ${cleanser.fragranceLabel}` : 'Используй своё средство для умывания.',
     },
     {
       time: 'am' as const,
-      step: 'крем',
+      step: moistureStep,
       productId: cream?.id,
-      note: cream ? `${cream.textureLabel} — база на день` : '',
+      note: cream ? `${cream.textureLabel} на день` : 'Нанеси свой дневной крем.',
     },
     {
       time: 'am' as const,
-      step: 'SPF',
-      note: 'отдельного SPF в подборке, которую я знаю, нет — не буду выдумывать',
+      step: 'Защита от солнца',
+      note: 'Заверши уход своим средством с SPF. В подборке такого пока нет.',
     },
     {
       time: 'pm' as const,
-      step: 'очищение',
+      step: 'Очищение',
       productId: cleanser?.id,
-      note: cleanser ? 'та же пенка, вечером обязательна' : '',
+      note: cleanser ? 'Подойдёт та же пенка, что и утром.' : 'Используй своё средство для умывания.',
     },
     {
       time: 'pm' as const,
-      step: 'крем',
+      step: moistureStep,
       productId: cream?.id,
-      note: cream ? 'вечером можно слоем плотнее' : '',
+      note: cream ? 'Вечером можно нанести крем чуть плотнее.' : 'Нанеси свой вечерний крем.',
     },
   ];
 }

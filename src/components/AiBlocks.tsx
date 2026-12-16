@@ -1,8 +1,8 @@
 import { motion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { CompareFacts } from './UI';
-import { Bag, MinusBadge, PlusBadge, StarRating, TickOk, TickWarn } from './Icons';
-import { EDITORIAL, PRODUCTS, formatPrice, plural, sourcesFor } from '../data/products';
+import { Bag, ChevronRight, MinusBadge, PlusBadge, StarRating, TickOk, TickWarn } from './Icons';
+import { EDITORIAL, PRODUCTS, formatPrice, plural, productLabel, sourcesFor } from '../data/products';
 import { useStore } from '../lib/store';
 import type { CheckItem, RoutineLine } from '../lib/types';
 
@@ -232,41 +232,79 @@ export function ContentBlock({ contentIds }: { contentIds: string[] }) {
   );
 }
 
-/** Scenario 13 — the AM / PM plan. */
-export function RoutineBlock({ lines }: { lines: RoutineLine[] }) {
-  const { push } = useStore();
-  const groups: ('am' | 'pm')[] = ['am', 'pm'];
+function RoutineIcon({ time }: { time: RoutineLine['time'] }) {
   return (
-    <Card>
-      {groups.map((time) => {
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      {time === 'am' ? (
+        <>
+          <circle cx="13" cy="13" r="6.4" fill="#FFB51C" />
+          <path
+            d="M13 1.5V4M13 22v2.5M1.5 13H4M22 13h2.5M4.87 4.87l1.77 1.77m12.72 12.72 1.77 1.77M4.87 21.13l1.77-1.77M19.36 6.64l1.77-1.77"
+            stroke="#F39A0C" strokeWidth="2" strokeLinecap="round"
+          />
+        </>
+      ) : (
+        <>
+          <path d="M11.4 2.1A10.9 10.9 0 1 0 24 15.2 9.6 9.6 0 0 1 11.4 2.1Z" fill="#8158E7" />
+          <path d="M18 1.5Q18.5 6 23 6.5Q18.5 7 18 11.5Q17.5 7 13 6.5Q17.5 6 18 1.5Z" fill="#A076FF" />
+          <circle cx="23" cy="11.4" r="1.2" fill="#A076FF" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function RoutineProduct({ productId }: { productId: string }) {
+  const { push } = useStore();
+  const product = PRODUCTS[productId];
+  if (!product) return null;
+  const { brand, title } = productLabel(product);
+  return (
+    <button
+      type="button"
+      className="rt__product press"
+      onClick={() => push({ name: 'pdp', productId })}
+    >
+      <img src={product.image} alt="" />
+      <span className="rt__details">
+        <span><strong>{brand}</strong> {title}</span>
+        <span className="rt__price">{formatPrice(product.price)}</span>
+      </span>
+      <ChevronRight size={18} color="currentColor" />
+    </button>
+  );
+}
+
+/** Scenario 13 — the AM / PM plan. */
+export function RoutineBlock({ id, lines }: { id: string; lines: RoutineLine[] }) {
+  return (
+    <motion.div className="rt" data-routine={id} {...rise}>
+      {(['am', 'pm'] as const).map((time) => {
         const rows = lines.filter((l) => l.time === time);
         if (!rows.length) return null;
         return (
-          <div className="aicard__section" key={time}>
-            <div className="aicard__title t-caption-12">{time === 'am' ? 'утро' : 'вечер'}</div>
-            {rows.map((row, i) => {
-              const p = row.productId ? PRODUCTS[row.productId] : null;
-              return (
-                <button
-                  key={`${time}-${row.step}-${i}`}
-                  className={`rt__row${p ? ' press' : ' rt__row--empty'}`}
-                  onClick={() => p && push({ name: 'pdp', productId: p.id })}
-                  disabled={!p}
-                >
-                  <span className="rt__num t-caption-12">{i + 1}</span>
-                  {p && <img className="rt__img" src={p.image} alt="" />}
-                  <span className="rt__text">
-                    <span className="t-card-15">{p ? p.name : row.step}</span>
-                    <span className="t-caption-12 aicard__muted">{p ? `${row.step} · ${row.note}` : row.note}</span>
-                  </span>
-                  {p && <span className="rt__price t-body-14">{formatPrice(p.price)}</span>}
-                </button>
-              );
-            })}
-          </div>
+          <section className={`rt__period rt__period--${time}`} key={time}>
+            <header className="rt__head">
+              <RoutineIcon time={time} />
+              <h3 className="t-title-17">{time === 'am' ? 'Утро' : 'Вечер'}</h3>
+              <span>{rows.length} {plural(rows.length, 'шаг', 'шага', 'шагов')}</span>
+            </header>
+            <ol className="rt__steps" role="list">
+              {rows.map((row, index) => (
+                <li key={row.step} className="rt__step">
+                  <span className="rt__num" aria-hidden="true">{index + 1}</span>
+                  <div className="rt__copy">
+                    <div className="t-card-15">{row.step}</div>
+                    {row.note && <div className="rt__note t-body-14">{row.note}</div>}
+                    {row.productId && <RoutineProduct productId={row.productId} />}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
         );
       })}
-    </Card>
+    </motion.div>
   );
 }
 

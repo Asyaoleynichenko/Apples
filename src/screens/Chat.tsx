@@ -1,4 +1,4 @@
-import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useRef } from 'react';
 import { StatusBar, ChatHeader } from '../components/Chrome';
 import { AiBubble, ChatInput, QuickReplies, TypingBubble, UserBubble, Pill } from '../components/Chat';
@@ -78,12 +78,24 @@ export default function Chat() {
   const { chat, quickReplies, chatContext, back, addToCart, openSheet } = useStore();
   const { run, send, start } = useAssistant();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || chat.length === 0) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [chat, quickReplies]);
+    const behavior = reduceMotion ? 'auto' : 'smooth';
+    // A full routine can be taller than the chat. Start at its first step.
+    for (let i = chat.length - 1; i >= 0 && chat[i].role === 'ai'; i--) {
+      if (chat[i].kind !== 'routine') continue;
+      const plan = el.querySelector<HTMLElement>(`[data-routine="${chat[i].id}"]`);
+      if (plan) {
+        // The chat body starts below the header. offsetTop excludes the entrance transform.
+        el.scrollTo({ top: plan.offsetTop, behavior });
+        return;
+      }
+    }
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, [chat, quickReplies, reduceMotion]);
 
   const onQuickReply = (r: QuickReply) => run(r.action, r.value);
 
@@ -154,8 +166,9 @@ export default function Chat() {
         )}
 
         {started && (
-          <div className="chat-body">
-            <AnimatePresence initial={false}>
+          /* Keep the typing placeholder out of layout as soon as its answer lands. */
+          <AnimatePresence initial={false}>
+            <div className="chat-body">
               {chat.map((m) => {
                 if (m.kind === 'typing') return <TypingBubble key={m.id} />;
                 if (m.role === 'user') return <UserBubble key={m.id} text={m.text} />;
@@ -207,7 +220,7 @@ export default function Chat() {
                   case 'content':
                     return <ContentBlock key={m.id} contentIds={m.contentIds} />;
                   case 'routine':
-                    return <RoutineBlock key={m.id} lines={m.lines} />;
+                    return <RoutineBlock key={m.id} id={m.id} lines={m.lines} />;
                   case 'compare':
                     return <CompareBlock key={m.id} productIds={m.productIds} />;
                   case 'handoff':
@@ -228,8 +241,8 @@ export default function Chat() {
                     return null;
                 }
               })}
-            </AnimatePresence>
-          </div>
+            </div>
+          </AnimatePresence>
         )}
       </div>
 
