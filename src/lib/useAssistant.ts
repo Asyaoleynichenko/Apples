@@ -1,12 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { runAction, runFreeText, type Ctx } from './ai';
-import { LOADING_MS, isResultTurn } from './loading';
 import { useStore } from './store';
-
-/** Open PDP/cart after the answer has landed. */
-function navDelay(messages: { kind: string }[]): number {
-  return (isResultTurn(messages) ? LOADING_MS : 0) + 400;
-}
 
 /**
  * Single place where a conversation turn is produced and its app-level side
@@ -14,42 +8,21 @@ function navDelay(messages: { kind: string }[]): number {
  * goes through here so the assistant behaves identically wherever it is opened.
  */
 export function useAssistant() {
-  const { profile, conversation, chatContext, applyTurn, push, addToCart, setProfile } = useStore();
-  const navigationTimers = useRef<number[]>([]);
-
-  useEffect(() => () => navigationTimers.current.forEach(window.clearTimeout), []);
+  const { profile, conversation, chatContext, applyTurn, push, addToCart } = useStore();
 
   const run = useCallback(
-    (action: string, value?: string) => {
-      // A newer choice supersedes a delayed PDP/cart handoff from the old one.
-      navigationTimers.current.forEach(window.clearTimeout);
-      navigationTimers.current = [];
+    (action: string, value?: string, label?: string) => {
       const ctx: Ctx = { profile, conv: conversation, chatContext };
       const turn = runAction(action, value, ctx);
-      applyTurn(turn);
-      const delay = navDelay(turn.messages);
-
+      applyTurn(label && turn.userText ? { ...turn, userText: label } : turn);
       const [head, id] = action.split(':');
-      const navigateLater = (route: Parameters<typeof push>[0]) => {
-        const timer = window.setTimeout(() => {
-          navigationTimers.current = navigationTimers.current.filter((item) => item !== timer);
-          push(route);
-        }, delay);
-        navigationTimers.current.push(timer);
-      };
-      if (!id) {
-        if (head === 'profile') navigateLater({ name: 'profile' });
-        return;
-      }
-
+      if (head === 'profile') push({ name: 'profile' });
+      if (!id) return;
       if (head === 'add' || head === 'repeat') addToCart(id);
-      if (head === 'open' || head === 'add' || head === 'repeat') {
-        setProfile({ viewed: Array.from(new Set([...profile.viewed, id])) });
-      }
-      if (head === 'open') navigateLater({ name: 'pdp', productId: id });
-      if (head === 'repeat') navigateLater({ name: 'cart' });
+      if (head === 'open') push({ name: 'pdp', productId: id });
+      if (head === 'repeat') push({ name: 'cart' });
     },
-    [profile, conversation, chatContext, applyTurn, push, addToCart, setProfile],
+    [profile, conversation, chatContext, applyTurn, push, addToCart],
   );
 
   const send = useCallback(

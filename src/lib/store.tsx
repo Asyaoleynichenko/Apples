@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { EMPTY_CONVERSATION, type AiTurn } from './ai';
 import { LOADING_MS, isResultTurn } from './loading';
 import { EMPTY_PROFILE } from './profile';
+import { extractSlots } from './intent';
 import { uid } from './uid';
 import type { BeautyProfile, CartLine, ChatContext, ChatMessage, Conversation, QuickReply } from './types';
 
@@ -56,17 +57,17 @@ type Store = {
   toggleFavorite: (productId: string) => void;
 
   chat: ChatMessage[];
+  chatPosition: MutableRefObject<{ lastId: string; top: number; rows: number[] } | null>;
   quickReplies: QuickReply[];
   chatContext: ChatContext;
   chatStarted: boolean;
   conversation: Conversation;
-  setChatContext: (c: ChatContext) => void;
+  openAssistant: (context: ChatContext) => void;
   setConversation: (patch: Partial<Conversation>) => void;
   pushUser: (text: string) => void;
   pushAi: (messages: ChatMessage[], replies: QuickReply[]) => void;
   /** Applies a whole assistant turn: copy, replies, memory, state and sheets. */
   applyTurn: (turn: AiTurn) => void;
-  resetChat: () => void;
 
   restart: () => void;
 };
@@ -84,7 +85,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
   const [chatContext, setChatContext] = useState<ChatContext>({ from: 'favorites' });
   const [conversation, setConversationState] = useState<Conversation>(EMPTY_CONVERSATION);
-  const timers = useRef<number[]>([]);
+  const chatPosition: Store['chatPosition'] = useRef(null);
+  const timers = useRef(new Set<number>());
+  const pendingSheet = useRef<number | undefined>(undefined);
+
+  const cancelSheet = useCallback(() => {
+    window.clearTimeout(pendingSheet.current);
+    pendingSheet.current = undefined;
+  }, []);
+  const cancelTurn = useCallback(() => {
+    cancelSheet();
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current.clear();
+  }, [cancelSheet]);
+  useEffect(() => cancelTurn, [cancelTurn]);
+
+  const schedule = useCallback((callback: () => void, delay: number) => {
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      callback();
+    }, delay);
+    timers.current.add(timer);
+  }, []);
 
   const route = stack[stack.length - 1];
 
@@ -105,15 +127,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setStack([r]);
   }, []);
   const back = useCallback(() => {
-    setSheet((cur) => {
-      if (cur) return null;
-      setNavKind('back');
-      setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
-      return null;
-    });
-  }, []);
+    cancelSheet();
+    if (sheet) {
+      setSheet(null);
+      return;
+    }
+    setNavKind('back');
+    setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
+  }, [sheet, cancelSheet]);
 
-  const openSheet = useCallback((s: Sheet) => setSheet(s), []);
+  // Never open a delayed feedback / consultant sheet over a different screen.
+  useEffect(() => cancelSheet, [route, cancelSheet]);
+  const openSheet = useCallback((s: Sheet) => {
+    cancelSheet();
+    setSheet(s);
+  }, [cancelSheet]);
   const closeSheet = useCallback(() => setSheet(null), []);
 
   const setProfile = useCallback(
@@ -170,51 +198,79 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     const typingId = uid('typing');
     setChat((c) => [...c, { id: typingId, role: 'ai', kind: 'typing' }]);
-    const timer = window.setTimeout(() => {
+    schedule(() => {
       setChat((c) => [...c.filter((m) => m.id !== typingId), ...messages]);
       setQuickReplies(replies);
     }, TYPING_MS);
-    timers.current.push(timer);
-  }, []);
+  }, [schedule]);
 
   const applyTurn = useCallback(
     (turn: AiTurn) => {
-      const speaks = turn.messages.length > 0 || turn.replies.length > 0;
-      const thinking = isResultTurn(turn.messages);
-      const landIn = thinking ? TYPING_MS : 0;
-      if (turn.userText) pushUser(turn.userText);
-      if (speaks) pushAi(turn.messages, turn.replies);
-      if (turn.profile) setProfile(turn.profile);
-      turn.learn?.forEach(learn);
-      if (turn.conversation) setConversation(turn.conversation);
-      if (turn.sheet) {
-        // A turn that only opens a sheet has nothing to read first.
-        if (!speaks) setSheet(turn.sheet);
-        else timers.current.push(window.setTimeout(() => setSheet(turn.sheet!), landIn + 260));
+      // A new request supersedes unfinished results. Reading a sheet doesn't.
+      if (turn.userText || turn.messages.length || turn.replies.length) {
+        cancelTurn();
+        setChat((c) => c.some((m) => m.kind === 'typing') ? c.filter((m) => m.kind !== 'typing') : c);
       }
-      // After "поняла, ищу варианты" wait a beat, then the thinking animation
-      // runs on the result turn. Clarifiers don't stall the next question.
-      if (turn.then) {
-        const next = turn.then;
-        const wait = thinking ? TYPING_MS + 320 : 480;
-        const timer = window.setTimeout(() => applyTurn(next), wait);
-        timers.current.push(timer);
+      function play(beat: AiTurn) {
+        const speaks = beat.messages.length > 0 || beat.replies.length > 0;
+        const thinking = isResultTurn(beat.messages);
+        if (beat.userText) pushUser(beat.userText);
+        if (speaks) pushAi(beat.messages, beat.replies);
+        if (beat.profile) setProfile(beat.profile);
+        beat.learn?.forEach(learn);
+        if (beat.conversation) setConversation(beat.conversation);
+        const { sheet: nextSheet, then: next } = beat;
+        if (nextSheet) {
+          if (!speaks) openSheet(nextSheet);
+          else pendingSheet.current = window.setTimeout(() => openSheet(nextSheet), (thinking ? TYPING_MS : 0) + 260);
+        }
+        if (next) schedule(() => play(next), thinking ? TYPING_MS + 320 : 480);
       }
+      play(turn);
     },
-    [pushUser, pushAi, setProfile, learn, setConversation],
+    [cancelTurn, pushUser, pushAi, setProfile, learn, setConversation, openSheet, schedule],
   );
 
-  const resetChat = useCallback(() => {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
+  const openAssistant = useCallback((context: ChatContext) => {
+    // A detail page opened from the assistant has the whole conversation underneath.
+    if (stack.at(-2)?.name === 'chat') {
+      if (context.from === 'pdp') setConversation({ focusId: context.productId });
+      setSheet(null);
+      setNavKind('back');
+      setStack((s) => s.slice(0, -1));
+      return;
+    }
+    const sameEntry = context.from === chatContext.from &&
+      (context.from !== 'pdp' || (chatContext.from === 'pdp' && context.productId === chatContext.productId)) &&
+      (context.from !== 'search' || (chatContext.from === 'search' && context.query === chatContext.query)) &&
+      (context.from !== 'content' || (chatContext.from === 'content' && context.title === chatContext.title));
+    if (chat.length && sameEntry) {
+      push({ name: 'chat' });
+      return;
+    }
+
+    cancelTurn();
+    chatPosition.current = null;
     setChat([]);
     setQuickReplies([]);
-    setConversationState(EMPTY_CONVERSATION);
-  }, []);
+    setChatContext(context);
+    const initial = { ...EMPTY_CONVERSATION };
+    if (context.from === 'pdp') {
+      initial.state = 'PRODUCT_DETAIL';
+      initial.focusId = context.productId;
+      initial.lastIds = [context.productId];
+    } else if (context.from === 'search') {
+      initial.state = 'UNDERSTANDING_REQUEST';
+      initial.slots = { ...initial.slots, ...extractSlots(context.query) };
+    }
+    setConversationState(initial);
+    if (context.from === 'home') push({ name: 'chat' });
+    else openSheet({ name: 'ai-intro' });
+  }, [stack, chatContext, chat.length, setConversation, cancelTurn, push, openSheet]);
 
   const restart = useCallback(() => {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
+    cancelTurn();
+    chatPosition.current = null;
     setNavKind('tab');
     setStack([{ name: 'favorites' }]);
     setSheet(null);
@@ -225,7 +281,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setQuickReplies([]);
     setConversationState(EMPTY_CONVERSATION);
     setChatContext({ from: 'favorites' });
-  }, []);
+  }, [cancelTurn]);
 
   const cartCount = cart.reduce((n, l) => n + l.qty, 0);
 
@@ -251,16 +307,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       favorites,
       toggleFavorite,
       chat,
+      chatPosition,
       quickReplies,
       chatContext,
       chatStarted: chat.length > 0,
       conversation,
-      setChatContext,
+      openAssistant,
       setConversation,
       pushUser,
       pushAi,
       applyTurn,
-      resetChat,
       restart,
     }),
     [
@@ -286,12 +342,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       chat,
       quickReplies,
       chatContext,
+      openAssistant,
       conversation,
       setConversation,
       pushUser,
       pushAi,
       applyTurn,
-      resetChat,
       restart,
     ],
   );
@@ -303,4 +359,24 @@ export function useStore() {
   const v = useContext(Ctx);
   if (!v) throw new Error('useStore must be used inside StoreProvider');
   return v;
+}
+
+/** A card tap changes the subject of follow-up questions without sending a message. */
+export function useChatProduct() {
+  const { conversation, setConversation, push, addToCart } = useStore();
+  const focus = (id: string) => {
+    const related = conversation.lastIds.includes(id) ? conversation.lastIds : [];
+    const compareIds = [id, ...related.filter((other) => other !== id)].slice(0, 2);
+    setConversation({ focusId: id, compareIds });
+  };
+  return {
+    openProduct(id: string) {
+      focus(id);
+      push({ name: 'pdp', productId: id });
+    },
+    addProduct(id: string) {
+      focus(id);
+      addToCart(id);
+    },
+  };
 }

@@ -1,5 +1,5 @@
 /**
- * Walks the fifteen flows from the brief straight through the conversation
+ * Walks the flows from the brief straight through the conversation
  * engine, with no browser in the way. Prints each transcript and fails if a
  * turn leaves the user without a way forward.
  */
@@ -137,6 +137,23 @@ class Sim {
     return this;
   }
 
+  expectSelection(...ids: string[]) {
+    if (this.conv.lastIds.join(',') !== ids.join(','))
+      failures.push(`${this.name}: ожидались [${ids}], получены [${this.conv.lastIds}]`);
+    return this;
+  }
+
+  expectBudget(max: number) {
+    if (this.conv.slots.budgetMax !== max)
+      failures.push(`${this.name}: ожидался бюджет ${max}, получен ${this.conv.slots.budgetMax}`);
+    return this;
+  }
+
+  expectNoReply(label: string) {
+    if (this.replies.some((r) => r.label === label)) failures.push(`${this.name}: лишний ответ «${label}»`);
+    return this;
+  }
+
   expectLearned(substring: string) {
     if (!this.profile.learned.some((l) => l.toLowerCase().includes(substring.toLowerCase())))
       failures.push(`${this.name}: профиль не запомнил «${substring}» (есть: ${this.profile.learned.join(' | ') || '—'})`);
@@ -160,6 +177,9 @@ class Sim {
 new Sim('FLOW 01 · крем для сухой кожи до 3000')
   .say('Мне нужен крем для сухой кожи до 3000 ₽')
   .expect('поняла: крем')
+  .expectBudget(3000)
+  .expectNot('карточки')
+  .tap('показать ближайшие варианты')
   .expect('карточки')
   .expectNot('лёгкую текстуру или')
   .print();
@@ -175,6 +195,10 @@ const main = new Sim('FLOW 02 · что мне купить (главный пу
   .tap('сильные отдушки')
   .expect('ищу варианты')
   .expect('best match')
+  .expectSelection('celimax')
+  .expectNoReply('сравнить')
+  .say('Давай до 10000')
+  .expectBudget(10000)
   .expectNot('elemis frangipani') // filtered out: strong fragrance
   .tap('почему именно он?')
   .expect('доказательства')
@@ -190,7 +214,16 @@ main.act('open:clarins').act(`feedback:clarins`).tap('не моё').tap('тек�
 new Sim('FLOW 03 · сравни эти два').act('popular').say('Сравни эти два').expect('таблица сравнения').expect('я бы взяла').expect('статьи Flacon').print();
 
 // FLOW 04 — cheaper.
-new Sim('FLOW 04 · есть дешевле').act('popular').say('Есть что-нибудь дешевле?').expect('нашла').expect('карточки').print();
+new Sim('FLOW 04 · есть дешевле')
+  .from({ from: 'pdp', productId: 'clarins' })
+  .say('Есть что-нибудь дешевле?')
+  .expect('нашла')
+  .expect('карточки')
+  .expectSelection('frangipani')
+  .print();
+new Sim('доп · у популярной помады нет более дешёвого аналога')
+  .act('popular').say('Есть что-нибудь дешевле?')
+  .expect('Дешевле MAC').expectNot('КУДРЯВЫЙ МЕТОД').print();
 
 // FLOW 05 — suitability from a product page.
 new Sim('FLOW 05 · подойдёт ли мне этот')
@@ -287,7 +320,10 @@ new Sim('доп · подарок подруге')
   .tap('до 5 000 ₽')
   .expect('предпочтения')
   .say('Любит бренд Clarins, крем для тела, чувствительная кожа')
-  .expect('понравятся эти продукты')
+  .expectNot('карточки')
+  .say('Давай до 7000')
+  .expectSelection('clarins')
+  .expect('подарок подруге')
   .print();
 new Sim('доп · собери уход').say('Собери мне уход').tap('сухая').expect('рутина').print();
 new Sim('доп · отзывы').act('popular').say('Что люди говорят про этот продукт?').expect('отзывы:').print();
@@ -323,6 +359,9 @@ new Sim('аудит · с PDP не спрашивает категорию')
 new Sim('аудит · ответ на уточнение текстом')
   .say('Мне нужен крем для сухой кожи до 3000 ₽')
   .say('лёгкую')
+  .expectBudget(3000)
+  .expectNot('карточки')
+  .say('До 5000')
   .expect('карточки')
   .expectRecentNot('не хочу придумывать')
   .print();
@@ -358,6 +397,92 @@ new Sim('аудит · сравнение без товаров цитирует
   .say('В чём разница между кремом и лосьоном?')
   .expect('flacon')
   .expect('кремом и лосьоном')
+  .print();
+
+new Sim('чат · тип кожи текстом, объяснение и возврат к плану')
+  .act('routine')
+  .say('У меня сухая кожа')
+  .expectSelection('celimax')
+  .expect('рутина')
+  .expectNoReply('сравнить')
+  .tap('почему эта пенка?')
+  .expect('доказательства: CELIMAX')
+  .tap('посмотреть отзывы')
+  .expect('отзывы: CELIMAX')
+  .tap('вернуться к подборке')
+  .tap('изменить тип кожи')
+  .say('комбинированная')
+  .expectLearned('комбинированная')
+  .expectSelection('celimax')
+  .print();
+
+new Sim('чат · уход одним сообщением и известный тип кожи')
+  .say('Собери уход для чувствительной кожи')
+  .expectNot('какой у тебя тип кожи')
+  .expectSelection('celimax')
+  .say('А есть дешевле?').expect('дешевле CELIMAX')
+  .say('Сравни').expectNot('таблица сравнения')
+  .act('new-question').act('routine')
+  .expectNot('какой у тебя тип кожи')
+  .expect('рутина')
+  .print();
+
+new Sim('чат · нет подходящей пенки по цене')
+  .act('popular')
+  .say('Собери уход для жирной кожи до 700')
+  .expectSelection()
+  .expect('рутина')
+  .expectNoReply('почему эта пенка?')
+  .say('почему?')
+  .expectNot('доказательства')
+  .print();
+
+new Sim('чат · подарок маме, бюджет без валюты')
+  .say('Что подарить маме?')
+  .say('3000').expectBudget(3000)
+  .say('не знаю')
+  .expect('подарок маме').expectNot('подруг')
+  .expectSelection('macximal')
+  .expectNoReply('сравнить')
+  .say('А если до 1000?').expectSelection()
+  .tap('изменить бюджет').tap('до 3 000 ₽').tap('не знаю')
+  .expectSelection('macximal')
+  .print();
+
+new Sim('чат · ограничение по цене и отдушке текстом')
+  .act('q:buy').say('уход').say('3 150')
+  .expectBudget(3150)
+  .expect('что тебе точно не нравится')
+  .say('не люблю сильные отдушки').expectSelection('celimax')
+  .expectLearned('сильные отдушки')
+  .say('Какой SPF у этого крема?').expect('не хочу придумывать')
+  .print();
+
+new Sim('чат · без аромата не переключает на парфюм')
+  .say('Подбери крем без аромата до 7000')
+  .expectSelection('clarins')
+  .print();
+
+new Sim('чат · новая тема после подбора подарка')
+  .say('Выбери подарок маме до 3000').say('не знаю')
+  .say('Собери уход для жирной кожи')
+  .expectSelection('celimax')
+  .say('Хочу крем для тела до 5000')
+  .expectSelection('frangipani')
+  .print();
+
+new Sim('чат · без известного типа кожи')
+  .say('Нужен совет').say('не знаю')
+  .expect('базовый уход за лицом')
+  .expect('рутина')
+  .expectNot('для сухой кожи')
+  .print();
+
+new Sim('чат · уходовый крем для лица не заменяется кремом для тела')
+  .say('Нужен крем для лица')
+  .expectNot('карточки')
+  .tap('собери мне уход').tap('жирная')
+  .expectSelection('celimax')
   .print();
 
 /* ------------------------------------------------------------- verdict */

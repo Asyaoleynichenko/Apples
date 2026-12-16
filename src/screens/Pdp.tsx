@@ -3,9 +3,8 @@ import { useEffect, useState } from 'react';
 import { StatusBar, HomeIndicator } from '../components/Chrome';
 import { AiTag, ChevronLeft, Heart, Share, Bag } from '../components/Icons';
 import { AiBanner, Badges, TabBar } from '../components/UI';
-import { EMPTY_CONVERSATION } from '../lib/ai';
 import { useStore } from '../lib/store';
-import { formatPrice, productLabel, PRODUCTS } from '../data/products';
+import { formatPrice, plural, productLabel, PRODUCTS } from '../data/products';
 
 export default function Pdp({ productId }: { productId: string }) {
   const p = PRODUCTS[productId];
@@ -17,13 +16,11 @@ export default function Pdp({ productId }: { productId: string }) {
     setQty,
     push,
     openSheet,
-    setChatContext,
-    setConversation,
+    openAssistant,
     setProfile,
     profile,
     favorites,
     toggleFavorite,
-    resetChat,
   } = useStore();
   const [vol, setVol] = useState(p.volumes.find((v) => v.available)?.label ?? p.volumes[0].label);
   const [toast, setToast] = useState(false);
@@ -42,12 +39,7 @@ export default function Pdp({ productId }: { productId: string }) {
     window.setTimeout(() => setToast(false), 2600);
   };
 
-  const askAi = () => {
-    resetChat();
-    setChatContext({ from: 'pdp', productId });
-    setConversation({ ...EMPTY_CONVERSATION, state: 'PRODUCT_DETAIL', focusId: productId, lastIds: [productId] });
-    openSheet({ name: 'ai-intro' });
-  };
+  const askAi = () => openAssistant({ from: 'pdp', productId });
 
   const stars = Math.round(p.rating);
 
@@ -65,7 +57,7 @@ export default function Pdp({ productId }: { productId: string }) {
               {'★★★★★'.slice(0, stars)}
               <span className="pdp__stars-off">{'★★★★★'.slice(stars)}</span>
             </span>
-            <span className="pdp__reviews">· {p.reviews} отзыва</span>
+            <span className="pdp__reviews">· {p.reviews} {plural(p.reviews, 'отзыв', 'отзыва', 'отзывов')}</span>
           </div>
         </div>
         <div className="pdp__topbar-right">

@@ -1,4 +1,4 @@
-import { EDITORIAL, PRODUCTS, flaconForProducts, flaconForQuery, formatPrice, plural } from '../data/products';
+import { EDITORIAL, PRODUCTS, flaconForProducts, flaconForQuery, formatPrice, plural, sourcesFor } from '../data/products';
 import { parse, extractSlots } from './intent';
 import {
   EMPTY_SLOTS,
@@ -54,7 +54,6 @@ export const EMPTY_CONVERSATION: Conversation = {
   focusId: null,
   lastIds: [],
   compareIds: [],
-  relaxed: false,
   repeatOffered: [],
 };
 
@@ -184,42 +183,110 @@ const GIFT_BUDGET_REPLIES: QuickReply[] = [
   reply('не ограничен', 'gift-budget', 'any'),
 ];
 
-const AFTER_GIFT: QuickReply[] = [
+const GIFT_ACTIONS = [
+  reply('изменить бюджет', 'gift-change'),
+  reply('подарочная карта', 'giftcard'),
   reply('задать новый вопрос', 'new-question'),
-  reply('купить подарочную карту', 'giftcard'),
-  reply('не подходит', 'reject'),
   reply('позвать консультанта', 'human'),
 ];
 
-const GIFT_BUDGET_LABEL: Record<string, string> = {
-  '1000': 'до 1 000 ₽',
-  '3000': 'до 3 000 ₽',
-  '5000': 'до 5 000 ₽',
-  '10000': 'до 10 000 ₽',
-  any: 'не ограничен',
-};
+function askGiftBudget(slots: Slots): AiTurn {
+  return {
+    messages: [t('На какой бюджет подарка рассчитываешь?')],
+    replies: [...GIFT_BUDGET_REPLIES, reply('задать другой вопрос', 'new-question')],
+    conversation: {
+      ...EMPTY_CONVERSATION, state: 'CLARIFYING', intent: 'gift',
+      slots: { ...slots, budgetLabel: null, budgetMax: null },
+    },
+  };
+}
+
+function giftWithBudget(slots: Slots): AiTurn {
+  if (slots.brand || slots.type || slots.group || slots.need || slots.texture || slots.avoid.length || !giftPicks(slots).length) {
+    return presentGifts(slots);
+  }
+  return {
+    messages: [t('Есть предпочтения по бренду или типу средства?')],
+    replies: [
+      reply('а что популярно', 'gift-popular'),
+      reply('не знаю', 'gift-go'),
+      reply('изменить бюджет', 'gift-change'),
+    ],
+    conversation: { ...EMPTY_CONVERSATION, state: 'CLARIFYING', intent: 'gift', slots },
+  };
+}
 
 function presentGifts(slots: Slots): AiTurn {
-  const ids = giftPicks(slots.budgetMax, 3, slots);
-  const notes = Object.fromEntries(
-    ids.map((id) => [id, PRODUCTS[id].tags.includes('подарочно') ? 'беспроигрышный подарок' : `${PRODUCTS[id].rating} из 5`]),
-  );
+  const ids = giftPicks(slots);
+  const context = { ...EMPTY_CONVERSATION, slots, intent: 'gift' as const };
+  if (!ids.length) {
+    const reset = giftPicks({ ...EMPTY_SLOTS, budgetMax: slots.budgetMax }).length
+      ? [reply('изменить предпочтения', 'gift-reset')] : [];
+    return {
+      messages: [t('С такими условиями подарков в подборке нет. Можем изменить бюджет или посмотреть подарочную карту.')],
+      replies: [...reset, ...GIFT_ACTIONS],
+      conversation: { ...context, state: 'NO_MATCH' },
+    };
+  }
+  const notes = Object.fromEntries(ids.map((id) => [id, `${PRODUCTS[id].rating} из 5`]));
+  const recipient = slots.giftFor ? ` ${slots.giftFor}` : '';
+  const lead = ids.length === 1 ? `В подарок${recipient} подходит один вариант.` : `Вот что можно подарить${recipient}.`;
   return {
     messages: [
-      t('Я думаю ей понравятся эти продукты. А ещё ты всегда можешь подарить карту золотого яблока!', {
-        label: 'подарить карту золотого яблока',
-        action: 'giftcard',
+      t(`${lead} Ещё можно выбрать подарочную карту Золотого Яблока.`, {
+        label: 'подарочную карту Золотого Яблока', action: 'giftcard',
       }),
       cards(ids, notes),
     ],
-    replies: AFTER_GIFT,
+    replies: [
+      reply('почему именно он?', 'why'),
+      ...(ids.length > 1 ? [reply('сравнить', 'compare')] : []),
+      reply('изменить предпочтения', 'gift-reset'),
+      ...GIFT_ACTIONS,
+    ],
     conversation: {
-      state: 'RECOMMENDING',
-      lastIds: ids,
-      focusId: ids[0],
-      compareIds: ids.slice(0, 2),
-      slots,
+      ...context, state: 'RECOMMENDING', lastIds: ids, focusId: ids[0], compareIds: ids.slice(0, 2),
     },
+  };
+}
+
+const SKIN_TYPES = ['сухая', 'жирная', 'чувствительная', 'комбинированная', 'нормальная'];
+
+function routineTurn(profile: BeautyProfile, request: Partial<Slots>, mode: 'auto' | 'ask' | 'general' = 'auto'): AiTurn {
+  const slots: Slots = { ...EMPTY_SLOTS, ...request, group: 'care', type: null, giftFor: null };
+  const context = { ...EMPTY_CONVERSATION, intent: 'routine' as const, slots };
+  const skin = mode === 'auto' ? slots.need ?? profile.skinType : null;
+  if (!skin && mode !== 'general') {
+    return {
+      messages: [t('Какой у тебя тип кожи?')],
+      replies: [
+        ...SKIN_TYPES.map((type) => reply(type, 'routine-skin', type)),
+        reply('не знаю', 'routine-general'),
+        reply('задать другой вопрос', 'new-question'),
+      ],
+      conversation: { ...context, state: 'CLARIFYING', slots: { ...slots, need: null, needLabel: null } },
+    };
+  }
+  if (skin) Object.assign(slots, extractSlots(skin));
+  const lines = buildRoutine(skin ? profile : { ...profile, skinType: null }, slots);
+  const ids = dedupe(lines.flatMap((line) => line.productId ? [line.productId] : []));
+  return {
+    messages: [
+      t(`Вот базовый уход ${slots.needLabel ?? 'за лицом'} на утро и вечер.`),
+      { id: uid('rt'), role: 'ai', kind: 'routine', lines },
+      t(ids.length ? 'Крема для лица и солнцезащитного средства в подборке пока нет. Можно использовать свои.'
+        : 'В подборке нет средств под твои условия. Для этих шагов можно использовать свои.'),
+    ],
+    replies: [
+      ...(ids.length ? [reply('почему эта пенка?', 'why'), reply('отзывы', 'reviews')] : []),
+      reply('изменить тип кожи', 'routine-change'),
+      reply('задать другой вопрос', 'new-question'),
+    ],
+    profile: skin ? {
+      skinType: skin,
+      learned: [...profile.learned.filter((line) => !line.startsWith('Тип кожи:')), `Тип кожи: ${skin}`],
+    } : undefined,
+    conversation: { ...context, state: 'RECOMMENDING', lastIds: ids, focusId: ids[0] ?? null },
   };
 }
 
@@ -366,87 +433,46 @@ function present(conv: Conversation, profile: BeautyProfile, extra: ChatMessage[
         t(result.reason),
       ],
       replies: NO_MATCH_REPLIES,
-      conversation: { state: 'NO_MATCH' },
+      conversation: { state: 'NO_MATCH', pending: [], focusId: null, lastIds: [], compareIds: [] },
     };
   }
 
-  // The caller often already said its own version of "ищу варианты".
+  if (result.kind === 'soft') {
+    return {
+      messages: [...extra, t(result.reason)],
+      replies: [
+        reply('изменить бюджет', 'change-budget'),
+        reply('показать ближайшие варианты', 'closest'),
+        reply('задать другой вопрос', 'new-question'),
+      ],
+      conversation: { state: 'NO_MATCH', pending: [], focusId: null, lastIds: [], compareIds: [] },
+    };
+  }
+
   const rec = recap(conv.slots);
-  const alreadyRecapped = extra.some((m) => m.kind === 'text' && /поняла/i.test(m.text));
-  const lead: ChatMessage[] = extra.length ? [...extra] : [t('Поняла. Тогда ищу варианты именно под это.')];
-  if (rec && !alreadyRecapped) lead.unshift(t(rec));
+  const lead = [...extra];
+  if (rec && !extra.some((m) => m.kind === 'text' && /поняла/i.test(m.text))) lead.unshift(t(rec));
+  if (!extra.length) lead.push(t('Ищу варианты по твоим условиям.'));
   const memory = memoryLine(conv.slots, profile);
   if (memory) lead.push(t(memory));
 
-  const best = result.bestId ? PRODUCTS[result.bestId] : null;
-  const tail: ChatMessage[] = [];
-
-  if (result.kind === 'soft') tail.push(t(result.reason));
-  else if (result.kind === 'relaxed') tail.push(t(result.reason));
-  else tail.push(t('Я бы начала с этих.'));
-
-  // A near-miss should not wear a "BEST MATCH" badge.
-  tail.push(cards(result.ids, result.notes, result.kind === 'soft' ? undefined : result.bestId ?? undefined));
-
-  if (best) {
-    tail.push(
-      t(
-        result.kind === 'soft'
-          ? `${best.brand} — ближайшее к запросу. ${best.why[0]}.`
-          : `Вот этот я бы выбрала первым. ${best.why[0]}.`,
-      ),
-    );
-  }
-
-  const replies =
-    result.kind === 'soft'
-      ? [reply('поднять бюджет', 'widen'), ...AFTER_RECOMMEND]
-      : AFTER_RECOMMEND;
-
-  // Scenario 20 — she has bought the top pick before.
-  if (best && alreadyBought(best.id, profile) && !conv.repeatOffered.includes(best.id)) {
-    return {
-      messages: lead,
-      replies: [],
-      conversation: { state: 'RECOMMENDING' },
-      then: {
-        messages: [
-          ...tail,
-          t(`Снова этот? 💛 Ты уже покупала ${best.name} раньше.`),
-        ],
-        replies: [
-          reply('повторить покупку', `repeat:${best.id}`),
-          reply('посмотреть альтернативы', 'similar'),
-          ...AFTER_RECOMMEND.slice(0, 3),
-        ],
-        conversation: {
-          state: 'RECOMMENDING',
-          lastIds: result.ids,
-          focusId: best.id,
-          compareIds: result.ids.slice(0, 2),
-          relaxed: result.kind !== 'ok',
-          repeatOffered: [...conv.repeatOffered, best.id],
-        },
-      },
-    };
-  }
-
-  return {
-    messages: lead,
-    replies: [],
-    conversation: { state: 'RECOMMENDING' },
-    then: {
-      messages: tail,
-      replies,
-      conversation: {
-        state: result.kind === 'soft' ? 'NO_MATCH' : 'RECOMMENDING',
-        lastIds: result.ids,
-        focusId: result.bestId,
-        compareIds: result.ids.slice(0, 2),
-        relaxed: result.kind !== 'ok',
-      },
-    },
+  const best = PRODUCTS[result.ids[0]];
+  const tail: ChatMessage[] = [
+    t(result.ids.length === 1 ? 'Нашла один вариант.' : 'Я бы начала с этих.'),
+    cards(result.ids, result.notes, best.id),
+    t(`${best.brand} — ${best.why[0].replace(/^./, (letter) => letter.toLowerCase())}.`),
+  ];
+  const replies = AFTER_RECOMMEND.filter((r) => r.action !== 'compare' || result.ids.length > 1);
+  const context: Partial<Conversation> = {
+    state: 'RECOMMENDING', pending: [], lastIds: result.ids, focusId: best.id,
+    compareIds: result.ids.slice(0, 2), repeatOffered: conv.repeatOffered,
   };
+  if (alreadyBought(best.id, profile) && !conv.repeatOffered.includes(best.id)) {
+    tail.push(t(`Снова этот? 💛 Ты уже покупала ${best.name} раньше.`));
+    replies.unshift(reply('повторить покупку', `repeat:${best.id}`));
+    context.repeatOffered = [...conv.repeatOffered, best.id];
+  }
+  return { messages: lead, replies: [], conversation: context, then: { messages: tail, replies } };
 }
 
 /* ------------------------------------------------------------ entry copy */
@@ -492,13 +518,13 @@ export function greeting(ctx: ChatContext): AiTurn {
 
 export function runAction(action: string, value: string | undefined, ctx: Ctx): AiTurn {
   const { profile, conv, chatContext } = ctx;
+  const relevant = (replies: QuickReply[]) =>
+    replies.filter((r) => r.action !== 'compare' || conv.compareIds.length >= 2 || conv.lastIds.length >= 2);
   const [head, arg] = action.split(':');
   const focus =
     conv.focusId ??
-    (chatContext.from === 'pdp' ? chatContext.productId : null) ??
     conv.lastIds[0] ??
-    profile.viewed[profile.viewed.length - 1] ??
-    null;
+    (chatContext.from === 'pdp' && !conv.intent ? chatContext.productId : null);
 
   switch (head) {
     /* ------------------------------------------------ starting the funnel */
@@ -508,12 +534,11 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
       // and keeps what the entry point already told us (search query, PDP, article).
       const fresh = { ...EMPTY_SLOTS, ...slotsFromEntry(chatContext) };
       const turn = advance({ ...conv, slots: fresh }, profile);
-      const focusKeep =
-        chatContext.from === 'pdp' ? chatContext.productId : conv.focusId;
+      const focusKeep = chatContext.from === 'pdp' ? chatContext.productId : null;
       return {
         userText: 'Что мне купить?',
         ...turn,
-        conversation: { ...turn.conversation, slots: fresh, intent: 'buy', focusId: turn.conversation?.focusId ?? focusKeep ?? null },
+        conversation: { ...EMPTY_CONVERSATION, ...turn.conversation, slots: fresh, intent: 'buy', focusId: turn.conversation?.focusId ?? focusKeep ?? null },
       };
     }
 
@@ -532,7 +557,7 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
               t('Я не называю это трендом — просто показываю, что чаще сохраняют и обсуждают.'),
             ],
             replies: AFTER_RECOMMEND,
-            conversation: { state: 'RECOMMENDING', lastIds: ids, focusId: ids[0], compareIds: ids.slice(0, 2) },
+            conversation: { ...EMPTY_CONVERSATION, intent: 'popular', state: 'RECOMMENDING', lastIds: ids, focusId: ids[0], compareIds: ids.slice(0, 2) },
           };
         }
         const group = value as ProductGroup;
@@ -600,15 +625,18 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
       return {
         userText: 'Почему именно он?',
         messages: [
-          t(explainLead(focus, conv.slots, profile)),
-          { id: uid('e'), role: 'ai', kind: 'evidence', productId: focus },
+          t(conv.intent === 'routine' && p.type === 'cleanser'
+            ? 'У пенки CELIMAX нет отдушки. В составе есть пантенол и центелла, а в отзывах часто отмечают мягкое очищение.'
+            : conv.intent === 'gift' ? `${p.brand} — ${p.why[0]}.`
+            : explainLead(focus, conv.slots, profile)),
+          { id: uid('e'), role: 'ai', kind: 'evidence', productId: focus, preferences: evidencePreferences(conv, profile) },
           t(
             p.cons.length
               ? `В минусах чаще всего пишут: ${p.cons[0].toLowerCase()}. Если для тебя это важно — я бы ещё посмотрела отзывы.`
               : 'Если хочется проверить — можно посмотреть отзывы и источники.',
           ),
         ],
-        replies: [reply('развернуть подробно', `why-sheet:${focus}`), ...AFTER_WHY],
+        replies: [reply('развернуть подробно', `why-sheet:${focus}`), ...relevant(AFTER_WHY)],
         conversation: { state: 'EXPLAINING', focusId: focus, compareIds: dedupe([focus, ...conv.lastIds]).slice(0, 2) },
       };
     }
@@ -628,10 +656,10 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
         userText: 'Откуда ты это знаешь?',
         messages: [
           t('Не обязательно верить мне на слово 💛 Вот на чём основана рекомендация.'),
-          { id: uid('s'), role: 'ai', kind: 'sources', productId: focus },
+          { id: uid('s'), role: 'ai', kind: 'sources', productId: focus, list: sourcesFor(focus, profile) },
           t('Я использую эти данные, чтобы не просто предложить продукт, а объяснить, почему он может тебе подойти.'),
         ],
-        replies: AFTER_SOURCES,
+        replies: relevant(AFTER_SOURCES),
         conversation: { state: 'SHOWING_EVIDENCE', focusId: focus },
       };
     }
@@ -665,10 +693,13 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
       if (pair.length < 2) {
         const fromFlacon = flaconForQuery(value ?? '');
         if (fromFlacon.length && !conv.lastIds.length) return flaconCiteTurn(value ?? 'Сравнить', fromFlacon);
-        if (!conv.slots.group && !conv.slots.type && !conv.lastIds.length) return needContext();
-        const fallback = recommend(conv.slots, profile).ids.slice(0, 2);
-        if (fallback.length < 2) return needContext();
-        return compareTurn(fallback, conv, profile);
+        if (!focus) return needContext();
+        const [other] = conv.intent === 'gift' ? [] : similarTo(focus, profile, conv.slots);
+        if (other) return compareTurn([focus, other], conv, profile);
+        return {
+          messages: [t('В подборке только одно средство такого типа. Могу показать отзывы или объяснить выбор.')],
+          replies: [reply('отзывы', 'reviews'), reply('почему?', 'why'), reply('задать другой вопрос', 'new-question')],
+        };
       }
       return compareTurn(pair, conv, profile);
     }
@@ -677,12 +708,12 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
 
     case 'cheaper': {
       if (!focus) return needContext();
-      const ids = cheaperThan(focus, profile);
+      const ids = cheaperThan(focus, profile, conv.slots);
       if (!ids.length) {
         return {
           userText: 'Есть что-нибудь дешевле?',
           messages: [t(`Дешевле ${PRODUCTS[focus].brand} в этой подборке у меня ничего нет — не буду выдумывать.`)],
-          replies: [reply('показать похожие', 'similar'), reply('убрать ограничение', 'drop-constraint'), reply('позвать консультанта', 'human')],
+          replies: [reply('отзывы', 'reviews'), reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
           conversation: { state: 'NO_MATCH' },
         };
       }
@@ -711,7 +742,15 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
 
     case 'similar': {
       if (!focus) return needContext();
-      const ids = similarTo(focus, profile);
+      const ids = similarTo(focus, profile, conv.slots);
+      if (!ids.length) {
+        return {
+          userText: 'Есть что-то похожее?',
+          messages: [t('Других средств такого типа под твои условия в подборке нет.')],
+          replies: [reply('отзывы', 'reviews'), reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
+          conversation: { state: 'NO_MATCH' },
+        };
+      }
       const notes = Object.fromEntries(ids.map((id) => [id, similarityNote(focus, id)]));
       return {
         userText: 'Есть что-то похожее?',
@@ -746,7 +785,7 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
               : 'Смотри на то, что чаще повторяется — единичные отзывы мало о чём говорят.',
           ),
         ],
-        replies: [reply('посмотреть источники', 'sources'), reply('сравнить', 'compare'), reply('есть обзоры?', 'content'), reply('вернуться к подборке', 'back-to-list')],
+        replies: relevant([reply('посмотреть источники', 'sources'), reply('сравнить', 'compare'), reply('есть обзоры?', 'content'), reply('вернуться к подборке', 'back-to-list')]),
         conversation: { state: 'SHOWING_EVIDENCE', focusId: focus },
       };
     }
@@ -781,7 +820,7 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
           ),
           { id: uid('ed'), role: 'ai', kind: 'content', contentIds: ranked.slice(0, 3) },
         ],
-        replies: [reply('отзывы', 'reviews'), reply('посмотреть источники', 'sources'), reply('сравнить', 'compare'), reply('вернуться к подборке', 'back-to-list')],
+        replies: relevant([reply('отзывы', 'reviews'), reply('посмотреть источники', 'sources'), reply('сравнить', 'compare'), reply('вернуться к подборке', 'back-to-list')]),
         conversation: { state: 'SHOWING_EVIDENCE', focusId: focus },
       };
     }
@@ -899,12 +938,15 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
 
     /* ------------------------------------------------------- no match ctas */
 
+    case 'change-budget':
+      return { userText: 'Изменить бюджет', ...ask('budget') };
+
     case 'widen': {
       const current = conv.slots.budgetMax ?? profile.budgetMax ?? 3000;
       const next = nextBudgetTier(current);
       const patch: Partial<Slots> = { budgetMax: next, budgetLabel: next ? `до ${formatPrice(next)}` : 'неважно' };
       const conversation = { ...conv, slots: { ...conv.slots, ...patch } };
-      const turn = present(conversation, profile, [
+      const turn = present(conversation, { ...profile, budgetMax: next, budget: patch.budgetLabel ?? null }, [
         t(next ? `Окей, расширяю бюджет до ${formatPrice(next)}.` : 'Окей, снимаю ограничение по бюджету.'),
       ]);
       return {
@@ -918,17 +960,17 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
     case 'drop-constraint': {
       const patch: Partial<Slots> = { avoid: [], texture: null };
       const conversation = { ...conv, slots: { ...conv.slots, ...patch } };
-      const turn = present(conversation, profile, [
-        t('Снимаю ограничения по текстуре и отдушке — покажу шире, а оговорки проговорю честно.'),
+      const turn = present(conversation, { ...profile, dislikes: [], preferences: [], learned: [] }, [
+        t('Для этой подборки снимаю ограничения по текстуре и отдушке.'),
       ]);
       return { userText: 'Убрать ограничение', ...turn, conversation: { ...turn.conversation, ...withSlots(conv, patch) } };
     }
 
     case 'closest': {
-      const patch: Partial<Slots> = { budgetMax: null, budgetLabel: null };
+      const patch: Partial<Slots> = { budgetMax: null, budgetLabel: 'неважно' };
       const conversation = { ...conv, slots: { ...conv.slots, ...patch } };
-      const turn = present(conversation, profile, [
-        t('Показываю ближайшее к твоим условиям. Полного совпадения нет, поэтому говорю с оговорками.'),
+      const turn = present(conversation, { ...profile, budget: null, budgetMax: null }, [
+        t('Показываю варианты без ограничения по цене.'),
       ]);
       return { userText: 'Показать ближайшие варианты', ...turn, conversation: { ...turn.conversation, ...withSlots(conv, patch) } };
     }
@@ -941,8 +983,8 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
         messages: [
           t('Конечно.'),
           t('Я передам ему контекст, чтобы тебе не пришлось рассказывать всё заново.'),
-          { id: uid('h'), role: 'ai', kind: 'handoff' },
-          t('Готово. Консультант получил информацию.'),
+          { id: uid('h'), role: 'ai', kind: 'handoff', rows: handoffContext(conv, profile, chatContext) },
+          t('Проверь данные перед передачей консультанту.'),
         ],
         replies: [reply('продолжить с консультантом', 'consultant-go'), reply('остаться с тобой', 'new-question'), reply('вернуться к подборке', 'back-to-list')],
         sheet: { name: 'consultant' },
@@ -953,69 +995,35 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
     case 'consultant-go':
       return {
         userText: 'Продолжить с консультантом',
-        messages: [t('Мария подключится к этому чату через минуту. Я останусь рядом — если что-то понадобится, зови.')],
+        messages: [t('В прототипе можно посмотреть, какие данные получит консультант. Сообщения никуда не отправляются.')],
         replies: [reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
         conversation: { state: 'HUMAN_HANDOFF' },
       };
 
     /* --------------------------------------------------- gift & routine */
 
-    case 'gift': {
-      const giftFor = conv.slots.giftFor ?? 'подруге';
-      const budgetMax = conv.slots.budgetMax ?? profile.budgetMax;
-      const budgetLabel = conv.slots.budgetLabel ?? profile.budget;
-      if (budgetMax != null || budgetLabel) {
-        return {
-          userText: 'Что подарить подруге?',
-          ...presentGifts({ ...conv.slots, giftFor, budgetMax, budgetLabel }),
-        };
-      }
-      if (!conv.slots.giftFor)
-        return {
-          userText: 'Помоги выбрать подарок на день рождения подруги',
-          messages: [t('Отлично! Расскажи какой бюджет подарка')],
-          replies: [...GIFT_BUDGET_REPLIES, reply('задать другой вопрос', 'new-question')],
-          conversation: { state: 'CLARIFYING', intent: 'gift', ...withSlots(conv, { giftFor: 'подруге' }) },
-        };
-      return {
-        userText: 'Что подарить подруге?',
-        messages: [t('Отлично! Расскажи какой бюджет подарка')],
-        replies: [...GIFT_BUDGET_REPLIES, reply('задать другой вопрос', 'new-question')],
-        conversation: { state: 'CLARIFYING', intent: 'gift' },
-      };
+    case 'gift':
+      return { userText: 'Помоги выбрать подарок', ...askGiftBudget(EMPTY_SLOTS) };
+
+    case 'gift-change':
+      return { userText: 'Изменить бюджет', ...askGiftBudget(conv.slots) };
+
+    case 'gift-reset': {
+      const { giftFor, budgetMax, budgetLabel } = conv.slots;
+      return { userText: 'Изменить предпочтения', ...giftWithBudget({ ...EMPTY_SLOTS, giftFor, budgetMax, budgetLabel }) };
     }
 
     case 'gift-budget': {
       const budgetMax = value === 'any' ? null : Number(value);
-      const budgetLabel = GIFT_BUDGET_LABEL[value ?? 'any'] ?? formatPrice(Number(value));
-      const slots = { ...conv.slots, giftFor: conv.slots.giftFor ?? 'подруге', budgetMax, budgetLabel };
-      return {
-        userText: budgetLabel,
-        messages: [t('Расскажи больше о ней, какие у подруги предпочтения')],
-        replies: [
-          reply('а что популярно', 'gift-popular'),
-          reply('может у неё есть вишлист', 'gift-wishlist'),
-          reply('не знаю', 'gift-go'),
-        ],
-        conversation: { state: 'CLARIFYING', intent: 'gift', slots },
-      };
+      const budgetLabel = budgetMax ? `до ${formatPrice(budgetMax)}` : 'не ограничен';
+      return { userText: budgetLabel, ...giftWithBudget({ ...conv.slots, budgetMax, budgetLabel }) };
     }
 
     case 'gift-popular':
-      return { userText: 'а что популярно', ...presentGifts({ ...conv.slots, giftFor: conv.slots.giftFor ?? 'подруге' }) };
-
-    case 'gift-wishlist': {
-      const turn = presentGifts(conv.slots);
-      return {
-        userText: 'может у неё есть вишлист',
-        messages: [t('В открытом доступе её вишлиста нет — поэтому собрала по тому, что ты описала.'), ...turn.messages],
-        replies: turn.replies,
-        conversation: turn.conversation,
-      };
-    }
+      return { userText: 'А что популярно?', ...presentGifts(conv.slots) };
 
     case 'gift-go':
-      return { userText: 'не знаю', ...presentGifts(conv.slots) };
+      return { userText: 'Не знаю', ...presentGifts(conv.slots) };
 
     case 'cream': {
       const slots: Slots = { ...conv.slots, type: 'cream', group: 'care' };
@@ -1032,47 +1040,22 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
     case 'giftcard':
       return {
         userText: 'Подарочная карта',
-        messages: [t('Карта Золотого Яблока — беспроигрышный вариант: подруга выберет сама. Номинал любой.')],
-        replies: [reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
+        messages: [t('С подарочной картой Золотого Яблока можно выбрать косметику самостоятельно.')],
+        replies: [reply('изменить бюджет', 'gift-change'), reply('задать другой вопрос', 'new-question')],
         conversation: { state: 'RECOMMENDING' },
       };
 
-    case 'routine': {
-      if (!profile.skinType && !conv.slots.need)
-        return {
-          userText: 'Собери мне уход',
-          messages: [t('С удовольствием. Давай сначала поймём, что тебе нужно.'), t('Какой у тебя тип кожи?')],
-          replies: [
-            reply('сухая', 'routine-skin', 'сухая'),
-            reply('жирная', 'routine-skin', 'жирная'),
-            reply('чувствительная', 'routine-skin', 'чувствительная'),
-            reply('комбинированная', 'routine-skin', 'комбинированная'),
-          ],
-          conversation: { state: 'CLARIFYING', intent: 'routine' },
-        };
-      return runAction('routine-skin', profile.skinType ?? conv.slots.need ?? 'сухая', ctx);
-    }
+    case 'routine':
+      return { userText: 'Собери мне уход', ...routineTurn(profile, conv.intent === 'gift' ? {} : conv.slots) };
 
-    case 'routine-skin': {
-      const skin = value ?? 'сухая';
-      const lines = buildRoutine({ ...profile, skinType: skin });
-      return {
-        userText: skin,
-        messages: [
-          t(`Окей, собираю уход для типа «${skin}».`),
-          { id: uid('rt'), role: 'ai', kind: 'routine', lines },
-          t('Не обязательно покупать всё сразу. Я бы начала с первых двух шагов.'),
-        ],
-        replies: [reply('почему именно эти?', 'why'), reply('есть дешевле', 'cheaper'), reply('сравнить', 'compare'), reply('задать другой вопрос', 'new-question')],
-        profile: { skinType: skin },
-        learn: [`Тип кожи: ${skin}`],
-        conversation: {
-          state: 'RECOMMENDING',
-          lastIds: dedupe(lines.map((l) => l.productId).filter(Boolean) as string[]),
-          focusId: lines.find((l) => l.productId)?.productId ?? null,
-        },
-      };
-    }
+    case 'routine-change':
+      return { userText: 'Изменить тип кожи', ...routineTurn(profile, conv.slots, 'ask') };
+
+    case 'routine-general':
+      return { userText: 'Не знаю', ...routineTurn(profile, conv.slots, 'general') };
+
+    case 'routine-skin':
+      return { userText: value, ...routineTurn(profile, { ...conv.slots, need: value }) };
 
     /* ------------------------------------------------------------ trends */
 
@@ -1092,20 +1075,21 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
           t('Словом «тренд» не бросаюсь — это просто то, что чаще сохраняют и обсуждают.'),
         ],
         replies: AFTER_RECOMMEND,
-        conversation: { state: 'RECOMMENDING', lastIds: ids, focusId: ids[0], compareIds: ids.slice(0, 2) },
+        conversation: { ...EMPTY_CONVERSATION, intent: 'popular', state: 'RECOMMENDING', lastIds: ids, focusId: ids[0], compareIds: ids.slice(0, 2) },
       };
     }
 
     /* ------------------------------------------------------- transactions */
 
     case 'open':
+      return { messages: [], replies: [], conversation: { state: 'PRODUCT_DETAIL', focusId: arg } };
     case 'add':
     case 'repeat':
       return {
-        userText: head === 'repeat' ? 'Повторить покупку' : head === 'add' ? 'Всё равно добавить' : 'Всё равно посмотреть',
-        messages: [t(head === 'open' ? 'Конечно. Тогда покажу подробнее.' : 'Готово. Добавила в корзину.')],
-        replies: [reply('как тебе покупка?', `feedback:${arg}`), reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
-        conversation: { state: head === 'open' ? 'PRODUCT_DETAIL' : 'PURCHASE', focusId: arg },
+        userText: head === 'repeat' ? 'Повторить покупку' : 'Добавить в корзину',
+        messages: [t(`Добавила ${PRODUCTS[arg].name} в корзину.`)],
+        replies: [reply('отзывы', 'reviews'), reply('вернуться к подборке', 'back-to-list'), reply('задать другой вопрос', 'new-question')],
+        conversation: { state: 'PURCHASE', focusId: arg },
       };
 
     /* ---------------------------------------------------------- feedback */
@@ -1230,6 +1214,8 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
       };
 
     case 'back-to-list': {
+      if (conv.intent === 'routine') return { userText: 'Вернуться к уходу', ...routineTurn(profile, conv.slots) };
+      if (conv.intent === 'gift') return { userText: 'Вернуться к подборке', ...presentGifts(conv.slots) };
       if (!conv.lastIds.length) return runAction('q:buy', undefined, ctx);
       const notes = recommend(conv.slots, profile).notes;
       return {
@@ -1248,15 +1234,13 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
           reply('что мне купить?', 'q:buy'),
           reply('собери мне уход', 'routine'),
           reply('что сейчас популярно', 'popular'),
-          reply('что подарить подруге?', 'gift'),
+          reply('выбери подарок', 'gift'),
           reply('позвать консультанта', 'human'),
         ],
         conversation: {
           ...EMPTY_CONVERSATION,
           state: 'IDLE',
-          lastIds: conv.lastIds,
-          focusId: conv.focusId,
-          compareIds: conv.compareIds,
+          repeatOffered: conv.repeatOffered,
         },
       };
 
@@ -1276,69 +1260,74 @@ export function runAction(action: string, value: string | undefined, ctx: Ctx): 
 
 export function runFreeText(input: string, ctx: Ctx): AiTurn {
   const { profile, conv, chatContext } = ctx;
-  const { intent, slots: found, isCorrection } = parse(input);
+  const { intent, slots: found, isCorrection, outOfScope } = parse(input);
   const focus =
     conv.focusId ??
-    (chatContext.from === 'pdp' ? chatContext.productId : null) ??
     conv.lastIds[0] ??
-    profile.viewed[profile.viewed.length - 1] ??
-    null;
+    (chatContext.from === 'pdp' && !conv.intent ? chatContext.productId : null);
   const slotUpdate = Boolean(
     found.group || found.type || found.need || found.budgetMax || found.texture || found.avoid?.length,
   );
   const inFlight = conv.state !== 'IDLE' && conv.state !== 'UNDERSTANDING_REQUEST';
 
-  // Scenario 26 — an adjustment must not restart the conversation.
-  if (intent === 'change' || (isCorrection && slotUpdate) || (inFlight && (intent === 'unknown' || intent === 'choose') && slotUpdate)) {
-    const merged = { ...conv.slots, ...found };
-    const said: string[] = [];
-    if (found.budgetMax) said.push(`расширяю бюджет до ${formatPrice(found.budgetMax)}`);
-    if (found.texture) said.push(`беру текстуру ${found.texture === 'light' ? 'полегче' : 'поплотнее'}`);
-    if (found.group) said.push(`переключаюсь на ${GROUP_WORD[found.group]}`);
-    if (found.type && !found.group) said.push(`смотрю ${TYPE_WORD[found.type]}`);
-    const lead = said.length ? `Окей, ${said.join(', ')}.` : 'Окей, поправила.';
-    const turn = present({ ...conv, slots: merged }, profile, [t(lead)]);
+  if (outOfScope) {
+    const sources = flaconForQuery(input);
+    return sources.length ? flaconCiteTurn(input, sources) : unknownTurn(input);
+  }
+
+  const q = input.toLowerCase().trim();
+  if (['buy', 'change', 'gift'].includes(intent) && found.type === 'cream' && /для лица|для кожи лица|крем на лицо/.test(q)) {
     return {
-      ...turn,
-      conversation: { ...turn.conversation, slots: merged },
-      profile: found.budgetMax ? { budget: found.budgetLabel ?? null, budgetMax: found.budgetMax } : undefined,
+      messages: [t('В подборке есть только кремы для тела. Для лица могу предложить план ухода с твоим кремом.')],
+      replies: [reply('собери мне уход', 'routine'), reply('задать другой вопрос', 'new-question')],
+      conversation: { ...EMPTY_CONVERSATION, intent: 'buy', state: 'NO_MATCH', slots: { ...EMPTY_SLOTS, ...found } },
     };
   }
-
-  const escaping =
-    intent === 'trust' ||
-    intent === 'human' ||
-    intent === 'skip' ||
-    intent === 'reject' ||
-    intent === 'feedback';
-
-  // Out of scope always wins — even mid-gift — so we never invent an answer.
-  // If Flacon has a piece on the topic, cite it instead of a blank refusal.
-  if (
-    intent === 'unknown' &&
-    !clarifierValue(conv.pending[0], input, found) &&
-    !found.group &&
-    !found.type &&
-    !found.budgetMax &&
-    !found.need &&
-    !found.texture &&
-    !found.avoid?.length
-  ) {
-    const fromFlacon = flaconForQuery(input);
-    if (fromFlacon.length) return flaconCiteTurn(input, fromFlacon);
-    return unknownTurn(input);
+  if (/^(привет|здравствуй(те)?|добрый (день|вечер)|доброе утро)[.! ]*$/.test(q)) return greeting(chatContext);
+  if (/^(спасибо( большое)?|благодарю)[.! ]*$/.test(q)) {
+    return {
+      messages: [t('Пожалуйста 💚 Если понадобится помощь с выбором, я рядом.')],
+      replies: [reply('задать другой вопрос', 'new-question'), ...(conv.lastIds.length ? [reply('вернуться к подборке', 'back-to-list')] : [])],
+    };
   }
+  if (/^(задать )?(другой|новый) вопрос|^начать (сначала|заново)/.test(q)) return runAction('new-question', undefined, ctx);
 
-  // Gift flow from Figma: after budget, the next free-text answer is preferences.
-  // Escapes (human / skip / I-don't-know) must still get out.
-  if (conv.intent === 'gift' && conv.state === 'CLARIFYING' && !escaping) {
-    if (found.budgetMax && !conv.slots.budgetLabel) {
-      return runAction('gift-budget', String(found.budgetMax), ctx);
+  if (conv.intent === 'routine') {
+    if (conv.state === 'CLARIFYING' && (intent === 'skip' || /не знаю|не уверен|без разницы/.test(q))) {
+      return runAction('routine-general', undefined, ctx);
     }
-    if (conv.slots.budgetMax != null || conv.slots.budgetLabel || profile.budgetMax) {
-      return presentGifts({ ...conv.slots, ...found, budgetMax: conv.slots.budgetMax ?? found.budgetMax ?? profile.budgetMax });
+    if (/изменить тип кожи|поменяй тип кожи/.test(q) && !found.need) return runAction('routine-change', undefined, ctx);
+    if (['unknown', 'choose', 'change'].includes(intent) && !found.type && (!found.group || found.group === 'care')) {
+      if (slotUpdate) {
+        const slots = { ...conv.slots, ...found };
+        return routineTurn(profile, slots, !slots.need && conv.state === 'CLARIFYING' ? 'ask' : 'auto');
+      }
+      if (conv.state === 'CLARIFYING') return routineTurn(profile, conv.slots, 'ask');
     }
   }
+
+  if (intent === 'gift' || conv.intent === 'gift') {
+    const mentioned = Object.values(PRODUCTS).find((p) => q.includes(p.brand.toLowerCase()));
+    if (mentioned) found.brand = mentioned.brand;
+  }
+  if (conv.intent === 'gift' && intent !== 'gift' && intent !== 'routine') {
+    if (/изменить бюджет|поменяй бюджет/.test(q) && !found.budgetMax) return runAction('gift-change', undefined, ctx);
+    const choosing = conv.state === 'CLARIFYING';
+    const budget = found.budgetMax || /не ограничен|без ограничений|любой бюджет/.test(q);
+    if (budget && !found.group && !found.type) {
+      const slots = { ...conv.slots, ...found };
+      if (!found.budgetMax) Object.assign(slots, { budgetMax: null, budgetLabel: 'не ограничен' });
+      return choosing && !conv.slots.budgetLabel ? giftWithBudget(slots) : presentGifts(slots);
+    }
+    if (choosing && ['unknown', 'buy', 'choose', 'change', 'popular', 'skip'].includes(intent)) {
+      const slots = { ...conv.slots, ...found };
+      if (slots.budgetLabel) return presentGifts(slots);
+      if (intent === 'skip' || intent === 'choose') return runAction('gift-budget', 'any', ctx);
+      return askGiftBudget(slots);
+    }
+  }
+
+  const escaping = !['buy', 'choose', 'change', 'unknown', 'popular'].includes(intent);
 
   // A typed answer can fill the open chip AND the rest of the request in one go.
   if (conv.state === 'CLARIFYING' && conv.pending[0] && !escaping) {
@@ -1352,20 +1341,50 @@ export function runFreeText(input: string, ctx: Ctx): AiTurn {
         (found.avoid?.length && step !== 'avoid') ||
         (found.texture && step !== 'texture'),
     );
-    if (value && extra) {
+    if (value && (extra || (step === 'budget' && found.budgetMax))) {
       const merged: Slots = { ...conv.slots, ...found };
       if (step === 'group') merged.group = value as ProductGroup;
       if (step === 'priority') merged.priority = value;
       if (step === 'budget') {
         merged.budgetMax = value === 'any' ? null : Number(value);
-        merged.budgetLabel = value === 'any' ? 'неважно' : (BUDGET_LABELS[value] ?? merged.budgetLabel);
+        merged.budgetLabel = value === 'any' ? 'неважно' : merged.budgetLabel;
       }
-      if (step === 'avoid') merged.avoid = value === 'none' ? ['none'] : [value];
+      if (step === 'avoid') merged.avoid = found.avoid ?? [value];
       if (step === 'texture') merged.texture = value === 'any' ? null : (value as TextureKey);
       const turn = advance({ ...conv, slots: merged }, profile, [t(recap(merged) ?? 'Поняла.')]);
-      return { ...turn, conversation: { ...turn.conversation, slots: merged, intent: conv.intent ?? 'buy' } };
+      return {
+        ...turn,
+        conversation: { ...turn.conversation, slots: merged, intent: conv.intent ?? 'buy' },
+        profile: found.budgetMax ? { budgetMax: found.budgetMax, budget: found.budgetLabel } : undefined,
+      };
     }
     if (value) return runAction(`slot:${step}`, value, ctx);
+  }
+
+  // Scenario 26 — an adjustment must not restart the conversation.
+  if (!escaping && slotUpdate && (intent === 'change' || isCorrection || (inFlight && (intent === 'unknown' || intent === 'choose')))) {
+    const merged = { ...conv.slots, ...found };
+    if (found.group && found.group !== conv.slots.group && !found.type) merged.type = null;
+    const said: string[] = [];
+    if (found.budgetMax) said.push(`${found.budgetMax > (conv.slots.budgetMax ?? Infinity) ? 'расширяю' : 'меняю'} бюджет до ${formatPrice(found.budgetMax)}`);
+    if (found.texture) said.push(`беру текстуру ${found.texture === 'light' ? 'полегче' : 'поплотнее'}`);
+    if (found.group) said.push(`переключаюсь на ${GROUP_WORD[found.group]}`);
+    if (found.type && !found.group) said.push(`смотрю ${TYPE_WORD[found.type]}`);
+    const lead = said.length ? `Окей, ${said.join(', ')}.` : 'Окей, поправила.';
+    const next = { ...conv, slots: merged };
+    const turn = conv.state === 'CLARIFYING' ? advance(next, profile, [t(lead)]) : present(next, profile, [t(lead)]);
+    return {
+      ...turn,
+      conversation: { ...turn.conversation, slots: merged },
+      profile: found.budgetMax ? { budget: found.budgetLabel ?? null, budgetMax: found.budgetMax } : undefined,
+    };
+  }
+
+  if (intent === 'unknown') {
+    const sources = flaconForQuery(input);
+    if (sources.length) return flaconCiteTurn(input, sources);
+    if (conv.state === 'CLARIFYING' && conv.pending[0]) return ask(conv.pending[0]);
+    return unknownTurn(input);
   }
 
   switch (intent) {
@@ -1390,7 +1409,7 @@ export function runFreeText(input: string, ctx: Ctx): AiTurn {
     case 'why':
       return runAction('why', undefined, ctx);
     case 'routine':
-      return runAction('routine', undefined, ctx);
+      return routineTurn(profile, { ...(conv.intent === 'routine' ? conv.slots : {}), ...found });
     case 'popular':
       return runAction('popular', undefined, ctx);
     case 'skip':
@@ -1401,34 +1420,22 @@ export function runFreeText(input: string, ctx: Ctx): AiTurn {
       return focus ? runAction(`fb-dislike:${focus}`, undefined, ctx) : runAction('reject', undefined, ctx);
 
     case 'gift': {
-      const merged = { ...conv.slots, ...found, giftFor: found.giftFor ?? conv.slots.giftFor ?? 'подруге' };
-      const hasBudget =
-        merged.budgetMax != null ||
-        merged.budgetLabel != null ||
-        conv.slots.budgetLabel != null ||
-        profile.budgetMax != null;
-      if (conv.intent === 'gift' && (conv.slots.budgetMax != null || conv.slots.budgetLabel || profile.budgetMax)) {
-        return presentGifts({ ...merged, budgetMax: merged.budgetMax ?? profile.budgetMax, budgetLabel: merged.budgetLabel ?? profile.budget });
-      }
-      if (merged.budgetMax && !conv.slots.giftFor) {
-        return runAction('gift-budget', String(merged.budgetMax), { ...ctx, conv: { ...conv, slots: merged } });
-      }
-      if (hasBudget && conv.intent === 'gift') return presentGifts(merged);
-      return {
-        messages: [t('Отлично! Расскажи какой бюджет подарка')],
-        replies: GIFT_BUDGET_REPLIES,
-        conversation: { state: 'CLARIFYING', intent: 'gift', slots: merged },
-      };
+      const slots = { ...EMPTY_SLOTS, ...(conv.intent === 'gift' ? conv.slots : {}), ...found };
+      if (!slots.budgetLabel) return askGiftBudget(slots);
+      return giftWithBudget(slots);
     }
 
     /* Scenario 2 — a rich request fills slots and only the gap gets asked. */
     case 'buy': {
-      const merged: Slots = { ...conv.slots, ...found };
+      const base = conv.intent === 'buy' || conv.intent === 'choose' || conv.state === 'UNDERSTANDING_REQUEST'
+        ? conv.slots : EMPTY_SLOTS;
+      const merged: Slots = { ...base, ...found };
+      if (found.group && found.group !== base.group && !found.type) merged.type = null;
       const known = Boolean(found.type || found.need || found.budgetMax || found.group);
       const lead = known ? [t(recap(merged) ?? 'Поняла.')] : [];
       const next: Conversation = { ...conv, slots: merged };
       const turn = advance(next, profile, lead);
-      return { ...turn, conversation: { ...turn.conversation, slots: merged, intent: 'buy' } };
+      return { ...turn, conversation: { ...EMPTY_CONVERSATION, ...turn.conversation, slots: merged, intent: 'buy' } };
     }
 
     /* Scenario 25 — understood roughly, narrow it down. */
@@ -1484,18 +1491,13 @@ function clarifierValue(step: string | undefined, input: string, found: Partial<
   }
   if (step === 'budget') {
     if (/неважн|любой|без разницы|не ограничен/i.test(q)) return 'any';
-    if (found.budgetMax) {
-      if (found.budgetMax <= 2000) return '2000';
-      if (found.budgetMax <= 5000) return '5000';
-      if (found.budgetMax <= 10000) return '10000';
-      return 'any';
-    }
+    if (found.budgetMax) return String(found.budgetMax);
     return null;
   }
   if (step === 'avoid') {
     if (/ничего|нет|нема|не важн/i.test(q)) return 'none';
     if (found.avoid?.[0]) return found.avoid[0];
-    if (/отдушк|запах|аромат/i.test(q)) return 'сильные отдушки';
+    if (/отдуш|запах|аромат/i.test(q)) return 'сильные отдушки';
     if (/плотн/i.test(q)) return 'плотные текстуры';
     if (/ингредиент|состав/i.test(q)) return 'определённые ингредиенты';
     return null;
@@ -1687,6 +1689,21 @@ export function recommendedIds(profile: BeautyProfile): string[] {
 
 /* ---------------------------------------------------- shared sheet copy */
 
+/** Store the original reasons in the transcript, even if the next request changes the profile. */
+function evidencePreferences({ slots, intent }: Conversation, profile: BeautyProfile): string[] {
+  const prefs: string[] = [];
+  const gift = intent === 'gift';
+  if (gift) prefs.push(slots.giftFor ? `подарок ${slots.giftFor}` : 'в подарок');
+  if (slots.texture) prefs.push(slots.texture === 'light' ? 'лёгкая текстура' : 'плотная текстура');
+  if (!gift) prefs.push(...profile.preferences);
+  const budget = slots.budgetMax ?? (gift ? null : profile.budgetMax);
+  if (budget) prefs.push(`бюджет до ${formatPrice(budget)}`);
+  const skin = slots.need ?? (gift ? null : profile.skinType);
+  if (skin) prefs.push(`${skin} кожа`);
+  if (slots.priority) prefs.push(`важен ${slots.priority.toLowerCase()}`);
+  return prefs.length ? dedupe(prefs) : ['пока опираюсь на отзывы и рейтинг'];
+}
+
 /** Scenario 19 — the exact packet handed to a human, shown in chat and in the sheet. */
 export function handoffContext(
   conv: Conversation,
@@ -1695,8 +1712,8 @@ export function handoffContext(
 ): [string, string][] {
   const { slots, lastIds } = conv;
   const viewed = dedupe([...lastIds, ...profile.viewed]);
-  const request = slots.giftFor
-    ? `подарок ${slots.giftFor}`
+  const request = conv.intent === 'gift'
+    ? slots.giftFor ? `подарок ${slots.giftFor}` : 'подарок'
     : [slots.needLabel, slots.texture ? (slots.texture === 'light' ? 'лёгкая текстура' : 'плотная текстура') : null]
         .filter(Boolean)
         .join(', ') ||
@@ -1709,7 +1726,7 @@ export function handoffContext(
     ['предпочтения', dedupe([...profile.preferences, ...profile.priorities]).join(', ') || 'не указаны'],
     ['не подходит', namedAvoid(slots, profile).join(', ').toLowerCase() || 'не указано'],
     ['смотрела', viewed.map((i) => PRODUCTS[i]?.name).filter(Boolean).join(', ') || 'пока ничего'],
-    ['точка входа', chatContext.from],
+    ['точка входа', { favorites: 'избранное', search: 'поиск', pdp: 'карточка товара', content: 'статья', home: 'профиль' }[chatContext.from]],
   ];
 }
 

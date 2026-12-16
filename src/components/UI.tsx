@@ -82,6 +82,35 @@ export function CompareFacts({
   );
 }
 
+/** The quantity is shared by all occurrences of a product in the conversation. */
+export function ProductBag({ productId, onAdd }: { productId: string; onAdd?: () => void }) {
+  const { cart, addToCart } = useStore();
+  const qty = cart.find((line) => line.productId === productId)?.qty ?? 0;
+  return (
+    <button
+      type="button"
+      className="pcard__bag press"
+      onClick={(event) => {
+        event.stopPropagation();
+        if (onAdd) onAdd();
+        else addToCart(productId);
+      }}
+      aria-label={`В корзину ${PRODUCTS[productId].name}${qty ? `, в корзине ${qty} шт.` : ''}`}
+    >
+      <Bag color="#fff" size={16} />
+      {qty > 0 && (
+        <motion.span
+          key={qty}
+          className="pcard__qty"
+          initial={{ scale: 0.7, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >{qty}</motion.span>
+      )}
+    </button>
+  );
+}
+
 /** Product card as drawn in the recommendation carousel. */
 export function ProductCard({
   productId,
@@ -89,6 +118,7 @@ export function ProductCard({
   note,
   best = false,
   selected = false,
+  inChat = false,
   onOpen,
   onAdd,
   onPick,
@@ -98,6 +128,7 @@ export function ProductCard({
   /** One-line reason the assistant put this card in the list. */
   note?: string;
   best?: boolean;
+  inChat?: boolean;
   selected?: boolean;
   onOpen?: () => void;
   onAdd?: () => void;
@@ -126,22 +157,14 @@ export function ProductCard({
             toggleFavorite(productId);
           }}
           aria-label="В избранное"
+          aria-pressed={liked}
         >
-          <Heart filled={liked} color={liked ? '#000' : '#000'} />
+          <Heart filled={liked} />
         </button>
         {onPick ? (
           <span className={`pcard__radio${selected ? ' pcard__radio--on' : ''}`} />
         ) : (
-          <button
-            className="pcard__bag press"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAdd?.();
-            }}
-            aria-label="В корзину"
-          >
-            <Bag color="#fff" size={16} />
-          </button>
+          <ProductBag productId={productId} onAdd={onAdd} />
         )}
       </div>
       <div className="pcard__cat">{p.category}</div>
@@ -151,8 +174,16 @@ export function ProductCard({
           <span>{p.reviews}</span>
         </div>
       )}
-      <div className="pcard__brand">{brand}</div>
-      <div className="pcard__name">{title}</div>
+      {inChat ? (
+        <button type="button" className="pcard__title t-label-14 press" onClick={onOpen}>
+          {brand} {title}
+        </button>
+      ) : (
+        <>
+          <div className="pcard__brand">{brand}</div>
+          <div className="pcard__name">{title}</div>
+        </>
+      )}
       <div className="pcard__price">
         <b>{formatPrice(p.price)}</b>
         <s>{formatPrice(p.oldPrice)}</s>

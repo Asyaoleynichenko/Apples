@@ -5,6 +5,7 @@ export type Parsed = {
   slots: Partial<Slots>;
   /** True when the message only adjusts an existing request instead of starting one. */
   isCorrection: boolean;
+  outOfScope: boolean;
 };
 
 const has = (q: string, ...words: string[]) => words.some((w) => q.includes(w));
@@ -49,10 +50,11 @@ const TYPES: [RegExp, Slots['type']][] = [
 
 /** [pattern, slot value, genitive phrase used in the "поняла: …" recap] */
 const NEEDS: [RegExp, string, string][] = [
+  [/нормальн(ая|ой|ую)/i, 'нормальная', 'для нормальной кожи'],
   [/сух(ая|ой|ую|ости)/i, 'сухая', 'для сухой кожи'],
-  [/жирн(ая|ой|ую)/i, 'жирная', 'для жирной кожи'],
+  [/(?<!не)жирн(ая|ой|ую)/i, 'жирная', 'для жирной кожи'],
   [/чувствительн/i, 'чувствительная', 'для чувствительной кожи'],
-  [/комбинирован/i, 'комбинированная', 'для комбинированной кожи'],
+  [/комбинирован|комби(?:\s|$)/i, 'комбинированная', 'для комбинированной кожи'],
 ];
 
 const TEXTURES: [RegExp, Slots['texture']][] = [
@@ -82,7 +84,7 @@ export function parseBudget(input: string): { budgetMax: number; budgetLabel: st
     if (max >= 100) return { budgetMax: max, budgetLabel: `до ${fmt(max)} ₽` };
   }
 
-  const bare = q.match(/(\d[\d\s]{2,})\s*(?:₽|руб|р\b)/);
+  const bare = q.match(/(\d[\d\s]{2,})\s*(?:₽|руб|р(?![а-яё]))/) ?? q.trim().match(/^(\d[\d\s]{2,})$/);
   if (bare) {
     const max = Number(bare[1].replace(/\s/g, ''));
     if (max >= 100) return { budgetMax: max, budgetLabel: `до ${fmt(max)} ₽` };
@@ -94,7 +96,19 @@ export function parseBudget(input: string): { budgetMax: number; budgetLabel: st
 const fmt = (n: number) => n.toLocaleString('ru-RU').replace(/,/g, ' ');
 
 export function extractSlots(input: string): Partial<Slots> {
-  const q = input.toLowerCase();
+  const text = input.toLowerCase();
+  const avoid: string[] = [];
+  // Remove negated phrases before looking for categories and preferred textures.
+  const q = text
+    .replace(/(?:без\s*|не\s*люблю\s*|раздражает\s*)(сильн[а-яё]*\s*)?(?:отдуш[а-яё]*|запах[а-яё]*|аромат[а-яё]*)/gu, (phrase, strong) => {
+      avoid.push(!strong && phrase.startsWith('без') ? 'любые отдушки' : 'сильные отдушки');
+      return ' ';
+    })
+    .replace(/(?:не\s*люблю|без|не\s*выношу)\s*плотн[а-яё]*/gu, () => {
+      avoid.push('плотные текстуры');
+      return ' ';
+    });
+  if (/только\s*л[её]гк/.test(q)) avoid.push('плотные текстуры');
   const slots: Partial<Slots> = {};
 
   for (const [re, group] of GROUPS)
@@ -122,16 +136,12 @@ export function extractSlots(input: string): Partial<Slots> {
   const budget = parseBudget(q);
   if (budget) Object.assign(slots, budget);
 
-  const avoid: string[] = [];
-  if (/без\s*отдушк|не\s*люблю\s*(сильн\w*\s*)?(отдушк|запах|аромат)|раздражает\s*запах/i.test(q))
-    avoid.push('сильные отдушки');
-  if (/не\s*люблю\s*плотн|без\s*плотн|не\s*выношу\s*плотн|только\s*лёгк|только\s*легк/i.test(q))
-    avoid.push('плотные текстуры');
   if (avoid.length) slots.avoid = avoid;
 
-  if (/подар|подруг|маме|сестре|коллег/i.test(q)) {
-    slots.giftFor = /подруг/i.test(q) ? 'подруге' : /маме/i.test(q) ? 'маме' : /сестре/i.test(q) ? 'сестре' : 'в подарок';
-  }
+  if (/подруг/.test(q)) slots.giftFor = 'подруге';
+  else if (/маме|для мамы/.test(q)) slots.giftFor = 'маме';
+  else if (/сестре|для сестры/.test(q)) slots.giftFor = 'сестре';
+  else if (/коллег/.test(q)) slots.giftFor = 'коллеге';
 
   return slots;
 }
@@ -151,6 +161,7 @@ export function detectIntent(input: string): Intent {
     return 'skip';
   if (has(q, 'верить', 'довер', 'обман', 'почему я должна тебе', 'ты не человек')) return 'trust';
   if (has(q, 'консультант', 'живой человек', 'с человеком', 'оператор', 'позвать')) return 'human';
+  if (has(q, 'подар', 'подруг', 'день рожден', 'на праздник')) return 'gift';
   if (has(q, 'обзор', 'flacon', 'флакон', 'видео', 'статья', 'материал', 'что пишут в блог', 'свотч', 'свотчи', 'на коже', 'оттенк', 'как смотрится')) return 'content';
   if (has(q, 'отзыв', 'что говорят', 'что пишут', 'что люди')) return 'reviews';
   if (has(q, 'источник', 'откуда ты', 'откуда знаешь', 'доказ', 'пруф', 'чем подтверд', 'на чём основ'))
@@ -159,8 +170,10 @@ export function detectIntent(input: string): Intent {
   if (has(q, 'дешевле', 'подешевле', 'бюджетн', 'дорого', 'дороговато', 'не по карману')) return 'cheaper';
   if (has(q, 'похож', 'аналог', 'такое же', 'что-то вроде', 'что то вроде', 'альтернатив')) return 'similar';
   if (has(q, 'подойдёт', 'подойдет', 'подходит ли', 'мне подходит', 'стоит ли брать')) return 'suitability';
-  if (/(собери|составь|собрать|составить).{0,12}уход|рутин|по шагам|полный уход|схему ухода/i.test(q)) return 'routine';
-  if (has(q, 'подар', 'подруг', 'день рожден', 'на праздник')) return 'gift';
+  if (/^нужен совет[.!? ]*$/.test(q)) return 'routine';
+  if (!/волос|тела|телом|рук|губ/.test(q) &&
+    (/(собери|составь|собрать|составить|подбери|нужен).{0,20}уход|рутин|по шагам|полный уход|(?:схем[ау]|план) ухода|уход (?:для|за|утром|вечером)|утренний уход|вечерний уход/.test(q)))
+    return 'routine';
   if (has(q, 'тренд', 'популярн', 'новинк', 'что сейчас', 'что берут', 'что модно')) return 'popular';
   if (has(q, 'не хочу этот', 'не нравится этот', 'не подходит', 'не то', 'другое хочу', 'передумал'))
     return 'reject';
@@ -190,8 +203,10 @@ export function parse(input: string): Parsed {
   const intent = detectIntent(input);
   const slots = extractSlots(input);
   const isCorrection = looksLikeCorrection(input);
+  const outOfScope = OUT_OF_SCOPE.some((w) => input.toLowerCase().includes(w));
   return {
-    intent: isCorrection && (slots.budgetMax || slots.texture || slots.group) ? 'change' : intent,
+    outOfScope,
+    intent,
     slots,
     isCorrection,
   };

@@ -163,6 +163,7 @@ export type Slots = {
   /** Hard constraints: "сильные отдушки", "плотные текстуры". */
   avoid: string[];
   giftFor: string | null;
+  brand?: string;
 };
 
 export type Conversation = {
@@ -176,8 +177,6 @@ export type Conversation = {
   /** Last set the assistant recommended — what "сравни" and "почему" refer to. */
   lastIds: string[];
   compareIds: string[];
-  /** True once the assistant had to loosen the budget to find anything. */
-  relaxed: boolean;
   /** Guards the "снова этот?" line so it is only offered once per product. */
   repeatOffered: string[];
 };
@@ -214,12 +213,12 @@ export type ChatMessage =
     }
   | { id: string; role: 'ai'; kind: 'compare'; productIds: string[] }
   | { id: string; role: 'ai'; kind: 'checks'; title: string; items: CheckItem[] }
-  | { id: string; role: 'ai'; kind: 'evidence'; productId: string }
+  | { id: string; role: 'ai'; kind: 'evidence'; productId: string; preferences: string[] }
   | { id: string; role: 'ai'; kind: 'reviews'; productId: string }
-  | { id: string; role: 'ai'; kind: 'sources'; productId: string }
+  | { id: string; role: 'ai'; kind: 'sources'; productId: string; list: Source[] }
   | { id: string; role: 'ai'; kind: 'content'; contentIds: string[] }
   | { id: string; role: 'ai'; kind: 'routine'; lines: RoutineLine[] }
-  | { id: string; role: 'ai'; kind: 'handoff' }
+  | { id: string; role: 'ai'; kind: 'handoff'; rows: [string, string][] }
   | { id: string; role: 'ai'; kind: 'memory'; text: string };
 
 /** Where the user opened the assistant from — the assistant keeps this context. */

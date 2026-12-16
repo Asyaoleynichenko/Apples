@@ -18,10 +18,7 @@ import {
 import { AiBanner, Button, ProductCard, TabBar } from '../components/UI';
 import { IosKeyboard } from '../components/Keyboard';
 import { useStore } from '../lib/store';
-import { EMPTY_CONVERSATION } from '../lib/ai';
-import { EMPTY_SLOTS } from '../lib/recommend';
 import { useLiveShell } from '../lib/shell';
-import { extractSlots } from '../lib/intent';
 import { formatPrice, productLabel, PRODUCTS } from '../data/products';
 import { asset } from '../lib/asset';
 import { noOrphan } from '../lib/copy';
@@ -29,15 +26,10 @@ import { noOrphan } from '../lib/copy';
 /* ------------------------------------------------------------ favorites */
 
 export function Favorites() {
-  const { push, openSheet, setChatContext, setConversation, resetChat, addToCart } = useStore();
+  const { push, openAssistant, addToCart } = useStore();
   const ids = ['frangipani', 'clarins', 'procollagen'];
 
-  const openAi = () => {
-    resetChat();
-    setChatContext({ from: 'favorites' });
-    setConversation(EMPTY_CONVERSATION);
-    openSheet({ name: 'ai-intro' });
-  };
+  const openAi = () => openAssistant({ from: 'favorites' });
 
   return (
     <div className="screen shop">
@@ -120,7 +112,7 @@ export function Favorites() {
 /* --------------------------------------------------------------- search */
 
 export function Search() {
-  const { push, openSheet, setChatContext, setConversation, resetChat } = useStore();
+  const { push, openAssistant } = useStore();
   const live = useLiveShell();
   const [q, setQ] = useState('крем');
   const [kb, setKb] = useState(true);
@@ -138,16 +130,7 @@ export function Search() {
   const showSuggestedQueries = normalizedQuery === 'крем';
 
   // The search query is a request in itself, so it pre-fills the slots.
-  const openAi = () => {
-    resetChat();
-    setChatContext({ from: 'search', query: q });
-    setConversation({
-      ...EMPTY_CONVERSATION,
-      state: 'UNDERSTANDING_REQUEST',
-      slots: { ...EMPTY_SLOTS, ...extractSlots(q) },
-    });
-    openSheet({ name: 'ai-intro' });
-  };
+  const openAi = () => openAssistant({ from: 'search', query: q });
 
   return (
     <div className="screen shop">
@@ -360,7 +343,7 @@ export function Cart() {
 
 /** Not present in the Figma file — built from the same tokens and copy voice. */
 export function Profile() {
-  const { profile, cart, push, openSheet, setChatContext, setConversation, resetChat, resetTo } = useStore();
+  const { profile, cart, push, openSheet, openAssistant, resetTo } = useStore();
   const bought = profile.purchases.length ? profile.purchases : cart.map((l) => l.productId);
 
   return (
@@ -426,12 +409,7 @@ export function Profile() {
         <Section title="спросить ассистента">
           <button
             className="profile__ask press"
-            onClick={() => {
-              resetChat();
-              setChatContext({ from: 'home' });
-              setConversation(EMPTY_CONVERSATION);
-              push({ name: 'chat' });
-            }}
+            onClick={() => openAssistant({ from: 'home' })}
           >
             <span className="t-card-15">открыть ассистента</span>
             <ChevronRight color="#b3b3b3" />

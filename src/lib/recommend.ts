@@ -2,8 +2,8 @@ import { CATALOG, PRODUCTS, formatPrice } from '../data/products';
 import type { BeautyProfile, Product, Slots, TextureKey } from './types';
 
 export type Match = {
-  /** ok — everything fits. relaxed — budget had to stretch. soft — nothing fits, showing closest. none — impossible. */
-  kind: 'ok' | 'relaxed' | 'soft' | 'none';
+  /** soft — ask before widening the budget. none — impossible. */
+  kind: 'ok' | 'soft' | 'none';
   ids: string[];
   bestId: string | null;
   notes: Record<string, string>;
@@ -48,6 +48,7 @@ function passesHardFilters(p: Product, slots: Slots, profile: BeautyProfile): bo
   const avoidsRich = avoid.some((a) => /плотн|густ|тяжёл|тяжел/i.test(a));
   const avoidsLight = avoid.some((a) => /лёгк|легк/i.test(a));
 
+  if (avoid.includes('любые отдушки') && p.fragrance !== 'none') return false;
   if (avoidsFragrance && p.fragrance === 'strong') return false;
   if (avoidsRich && p.texture === 'rich') return false;
   if (avoidsLight && p.texture === 'light') return false;
@@ -112,35 +113,23 @@ function score(p: Product, slots: Slots, profile: BeautyProfile): number {
 }
 
 /** One short line per card, explaining why it made the list. */
-function noteFor(p: Product, slots: Slots, profile: BeautyProfile, widenedFrom: Slots['type'] = null): string {
+function noteFor(p: Product, slots: Slots, profile: BeautyProfile): string {
   const budget = slots.budgetMax ?? profile.budgetMax;
-  if (widenedFrom && p.type !== widenedFrom) return `${p.category.toLowerCase()} — соседняя категория`;
   if (budget && p.price > budget) return `дороже бюджета на ${formatPrice(p.price - budget)}`;
   if (effectiveTexture(slots, profile) && p.texture === effectiveTexture(slots, profile))
     return `${p.textureLabel} — как ты просила`;
   if (slots.need && p.skinTypes.includes(slots.need)) return `подходит для «${slots.need}»`;
-  if (p.fragrance === 'none') return p.fragranceLabel;
+  if (p.fragrance === 'none') return p.fragranceLabel === 'почти нет' ? 'почти без отдушки' : p.fragranceLabel;
   if (p.reviews > 1000) return `${p.rating} из ${p.reviews.toLocaleString('ru-RU').replace(/,/g, ' ')} отзывов`;
   if (p.tags.includes('бюджетно')) return 'самый доступный в подборке';
   if (p.reviews < 20) return 'новинка, отзывов пока мало';
-  return `${p.textureLabel}, ${p.rating} из 5`;
+  return `${p.textureLabel}, ${p.rating} из 5`;
 }
 
 /* ---------------------------------------------------------------- public */
 
 export function recommend(slots: Slots, profile: BeautyProfile, limit = 3): Match {
-  let pool = CATALOG.filter((p) => passesHardFilters(p, slots, profile));
-
-  // One survivor is not a choice. Step out of the narrow product type into the
-  // wider shelf so there is something to compare against.
-  let widened = false;
-  if (pool.length < 2 && slots.type) {
-    const wider = CATALOG.filter((p) => passesHardFilters(p, { ...slots, type: null }, profile));
-    if (wider.length > pool.length) {
-      pool = wider;
-      widened = true;
-    }
-  }
+  const pool = CATALOG.filter((p) => passesHardFilters(p, slots, profile));
 
   if (!pool.length) {
     return { kind: 'none', ids: [], bestId: null, notes: {}, reason: impossibleReason(slots, profile) };
@@ -150,37 +139,18 @@ export function recommend(slots: Slots, profile: BeautyProfile, limit = 3): Matc
   const budget = slots.budgetMax ?? profile.budgetMax;
   const inBudget = budget ? ranked.filter((p) => p.price <= budget) : ranked;
 
-  let kind: Match['kind'] = 'ok';
-  let picked: Product[];
-  let reason = '';
-
-  if (!budget || inBudget.length >= 2) {
-    picked = inBudget.slice(0, limit);
-  } else if (inBudget.length === 1) {
-    kind = 'relaxed';
-    const rest = ranked.filter((p) => p.price > budget).slice(0, limit - 1);
-    picked = [inBudget[0], ...rest];
-    reason = `В бюджет до ${formatPrice(budget)} попадает только один вариант — показываю его первым, а рядом ещё ${rest.length === 1 ? 'один' : 'два'} чуть дороже, чтобы было с чем сравнить.`;
-  } else {
-    kind = 'soft';
-    picked = ranked.slice(0, limit);
+  if (budget && !inBudget.length) {
     const cheapest = ranked.reduce((a, b) => (a.price < b.price ? a : b));
-    reason = `Честно: строго до ${formatPrice(budget)} варианта, которому я готова сказать уверенное «да», сейчас нет. Самое близкое — ${cheapest.brand} за ${formatPrice(cheapest.price)}.`;
+    return {
+      kind: 'soft', ids: [], bestId: null, notes: {},
+      reason: `До ${formatPrice(budget)} подходящих средств нет. Самый доступный вариант — ${cheapest.brand} за ${formatPrice(cheapest.price)}. Показать варианты дороже?`,
+    };
   }
-
-  if (widened && slots.type) {
-    const near = picked.filter((p) => p.type !== slots.type).length;
-    if (near) {
-      const extra = `Строго в категории «${TYPE_LABEL[slots.type]}» подходящего почти нет, поэтому смотрю шире — по задаче, а не по полке.`;
-      reason = reason ? `${reason} ${extra}` : extra;
-      if (kind === 'ok') kind = 'relaxed';
-    }
-  }
-
+  const picked = inBudget.slice(0, limit);
   const notes: Record<string, string> = {};
-  for (const p of picked) notes[p.id] = noteFor(p, slots, profile, widened ? slots.type : null);
+  for (const p of picked) notes[p.id] = noteFor(p, slots, profile);
 
-  return { kind, ids: picked.map((p) => p.id), bestId: picked[0]?.id ?? null, notes, reason };
+  return { kind: 'ok', ids: picked.map((p) => p.id), bestId: picked[0]?.id ?? null, notes, reason: '' };
 }
 
 function impossibleReason(slots: Slots, profile: BeautyProfile): string {
@@ -203,32 +173,28 @@ const TYPE_LABEL: Record<NonNullable<Slots['type']>, string> = {
   mist: 'спреи и мисты',
 };
 
-/**
- * Scenario 8 — cheaper alternatives. Stays inside the same shelf while it can,
- * so "дешевле этой помады" never answers with a body cream.
- */
-export function cheaperThan(productId: string, profile: BeautyProfile, limit = 2): string[] {
+/** Alternatives must serve the same purpose, even in a small catalogue. */
+function alternatives(productId: string, profile: BeautyProfile, slots: Slots) {
   const base = PRODUCTS[productId];
-  const eligible = CATALOG.filter(
-    (p) => p.id !== base.id && p.price < base.price && !profile.dislikedProducts.includes(p.id),
-  );
-  const sameShelf = eligible.filter((p) => p.group === base.group);
-  return (sameShelf.length ? sameShelf : eligible)
+  const filters = { ...slots, group: base.group, type: base.type };
+  const budget = slots.budgetMax ?? profile.budgetMax;
+  return CATALOG.filter((p) => p.id !== productId && (!budget || p.price <= budget) && passesHardFilters(p, filters, profile));
+}
+
+export function cheaperThan(productId: string, profile: BeautyProfile, slots = EMPTY_SLOTS, limit = 2): string[] {
+  return alternatives(productId, profile, slots)
+    .filter((p) => p.price < PRODUCTS[productId].price)
     .sort((a, b) => b.price - a.price)
     .slice(0, limit)
     .map((p) => p.id);
 }
 
 /** Scenario 9 — same idea, different product. */
-export function similarTo(productId: string, profile: BeautyProfile, limit = 3): string[] {
+export function similarTo(productId: string, profile: BeautyProfile, slots = EMPTY_SLOTS, limit = 3): string[] {
   const base = PRODUCTS[productId];
-  const eligible = CATALOG.filter((p) => p.id !== base.id && !profile.dislikedProducts.includes(p.id));
-  const sameShelf = eligible.filter((p) => p.group === base.group);
-  return (sameShelf.length >= 2 ? sameShelf : eligible)
+  return alternatives(productId, profile, slots)
     .map((p) => {
       let s = 0;
-      if (p.group === base.group) s += 4;
-      if (p.type === base.type) s += 3;
       if (p.texture === base.texture) s += 2;
       s += p.effects.filter((e) => base.effects.includes(e)).length;
       s -= Math.abs(p.price - base.price) / 4000;
@@ -255,16 +221,19 @@ export function mostMentioned(limit = 3): string[] {
 }
 
 /** Scenario 12 — gift picks inside a budget, biased toward what she actually described. */
-export function giftPicks(budgetMax: number | null, limit = 3, slots?: Slots): string[] {
-  const pool = CATALOG.filter((p) => p.giftReady && (!budgetMax || p.price <= budgetMax));
-  const source = pool.length >= 2 ? pool : CATALOG.filter((p) => p.giftReady);
-  return [...source]
+export function giftPicks(slots: Slots, limit = 3): string[] {
+  // A recipient has their own preferences, independent of the shopper's profile.
+  return CATALOG.filter((p) =>
+    p.giftReady && (!slots.brand || p.brand === slots.brand) && (!slots.budgetMax || p.price <= slots.budgetMax) &&
+    (!slots.type || p.type === slots.type) && (!slots.group || p.group === slots.group) &&
+    (!slots.avoid.includes('любые отдушки') || p.fragrance === 'none') &&
+    (!slots.avoid.includes('сильные отдушки') || p.fragrance !== 'strong') &&
+    (!slots.avoid.includes('плотные текстуры') || p.texture !== 'rich'),
+  )
     .sort((a, b) => {
-      const score = (p: typeof a) =>
-        (slots?.type && p.type === slots.type ? 4 : 0) +
-        (slots?.group && p.group === slots.group ? 2 : 0) +
-        p.rating;
-      return score(b) - score(a);
+      const relevance = (p: Product) => p.rating + Number(p.texture === slots.texture)
+        + Number(!!slots.need && p.skinTypes.includes(slots.need));
+      return relevance(b) - relevance(a);
     })
     .slice(0, limit)
     .map((p) => p.id);
@@ -284,7 +253,8 @@ export function suitability(productId: string, slots: Slots, profile: BeautyProf
   const texture = effectiveTexture(slots, profile);
   if (texture) items.push({ ok: p.texture === texture, text: p.texture === texture ? `текстура та, что ты любишь — ${p.textureLabel}` : `текстура другая — ${p.textureLabel}` });
 
-  const fragranceClash = avoid.some((a) => /отдушк|запах|аромат/i.test(a)) && p.fragrance === 'strong';
+  const fragranceClash = avoid.includes('любые отдушки') ? p.fragrance !== 'none'
+    : avoid.some((a) => /отдушк|запах|аромат/i.test(a)) && p.fragrance === 'strong';
   const textureClash = avoid.some((a) => /плотн|густ/i.test(a)) && p.texture === 'rich';
   if (fragranceClash) items.push({ ok: false, text: `отдушка ${p.fragranceLabel}, а ты её обычно не любишь` });
   if (textureClash) items.push({ ok: false, text: `текстура плотная, а ты просила без плотных` });
@@ -300,43 +270,46 @@ export function suitability(productId: string, slots: Slots, profile: BeautyProf
 }
 
 /** Scenario 13 — a routine assembled only from products that actually exist here. */
-export function buildRoutine(profile: BeautyProfile) {
-  const skin = profile.skinType ?? 'сухая';
-  const cleanser = CATALOG.find((p) => p.routineStep === 'cleanser');
-  const cream = [...CATALOG]
-    .filter((p) => p.routineStep === 'cream' && p.skinTypes.includes(skin))
-    .sort((a, b) => a.price - b.price)[0];
-  const moistureStep = cream?.category.includes('ТЕЛА') ? 'Увлажнение тела' : 'Увлажнение';
+export function buildRoutine(profile: BeautyProfile, slots = EMPTY_SLOTS) {
+  const skin = slots.need ?? profile.skinType;
+  const budget = slots.budgetMax ?? profile.budgetMax;
+  const cleanser = CATALOG.find((p) => p.routineStep === 'cleanser'
+    && (!budget || p.price <= budget) && passesHardFilters(p, slots, profile)
+    && (!skin || p.skinTypes.includes(skin) || p.skinTypes.includes('все типы')));
+  // The catalogue only has body creams. Keep face moisturiser and sunscreen as advice.
+  const dayCream: Record<string, string> = {
+    сухая: 'Нанеси питательный крем для лица на слегка влажную кожу.',
+    жирная: 'Используй лёгкий гель-крем для лица.',
+    комбинированная: 'На сухие участки нанеси чуть больше крема, на Т-зону — тонкий слой.',
+    чувствительная: 'Выбери привычный крем для лица без отдушки.',
+  };
 
   return [
     {
       time: 'am' as const,
       step: 'Очищение',
       productId: cleanser?.id,
-      note: cleanser ? `${cleanser.textureLabel} ${cleanser.fragranceLabel}` : 'Используй своё средство для умывания.',
+      note: cleanser ? 'Умойся мягкой пенкой без отдушки.' : 'Умойся привычным мягким средством.',
     },
     {
       time: 'am' as const,
-      step: moistureStep,
-      productId: cream?.id,
-      note: cream ? `${cream.textureLabel} на день` : 'Нанеси свой дневной крем.',
+      step: 'Увлажнение',
+      note: dayCream[skin ?? ''] ?? 'Нанеси свой дневной крем для лица.',
     },
     {
       time: 'am' as const,
       step: 'Защита от солнца',
-      note: 'Заверши уход своим средством с SPF. В подборке такого пока нет.',
+      note: 'Перед выходом нанеси средство с SPF на лицо и шею.',
     },
     {
       time: 'pm' as const,
       step: 'Очищение',
-      productId: cleanser?.id,
-      note: cleanser ? 'Подойдёт та же пенка, что и утром.' : 'Используй своё средство для умывания.',
+      note: cleanser ? 'Сними макияж и умойся той же пенкой CELIMAX.' : 'Сними макияж и умойся привычным средством.',
     },
     {
       time: 'pm' as const,
-      step: moistureStep,
-      productId: cream?.id,
-      note: cream ? 'Вечером можно нанести крем чуть плотнее.' : 'Нанеси свой вечерний крем.',
+      step: 'Увлажнение',
+      note: 'Нанеси свой вечерний крем для лица.',
     },
   ];
 }

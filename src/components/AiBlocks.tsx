@@ -1,10 +1,10 @@
 import { motion } from 'framer-motion';
 import type { ReactNode } from 'react';
-import { CompareFacts } from './UI';
-import { Bag, ChevronRight, MinusBadge, PlusBadge, StarRating, TickOk, TickWarn } from './Icons';
-import { EDITORIAL, PRODUCTS, formatPrice, plural, productLabel, sourcesFor } from '../data/products';
-import { useStore } from '../lib/store';
-import type { CheckItem, RoutineLine } from '../lib/types';
+import { CompareFacts, ProductBag } from './UI';
+import { MinusBadge, PlusBadge, StarRating, TickOk, TickWarn } from './Icons';
+import { EDITORIAL, PRODUCTS, formatPrice, plural, productLabel } from '../data/products';
+import { useChatProduct, useStore } from '../lib/store';
+import type { CheckItem, RoutineLine, Source } from '../lib/types';
 
 const rise = {
   initial: { opacity: 0, y: 12 },
@@ -39,27 +39,14 @@ export function ChecksBlock({ title, items }: { title: string; items: CheckItem[
 }
 
 /** Scenario 4 — preferences, product facts and what buyers actually say. */
-export function EvidenceBlock({ productId }: { productId: string }) {
-  const { profile, conversation } = useStore();
+export function EvidenceBlock({ productId, preferences }: { productId: string; preferences: string[] }) {
   const p = PRODUCTS[productId];
-  const slots = conversation.slots;
-
-  const prefs: string[] = [];
-  if (slots.texture) prefs.push(slots.texture === 'light' ? 'лёгкая текстура' : 'плотная текстура');
-  profile.preferences.forEach((x) => prefs.push(x));
-  const budget = slots.budgetMax ?? profile.budgetMax;
-  if (budget) prefs.push(`бюджет ${formatPrice(budget)}`);
-  const skin = slots.need ?? profile.skinType;
-  if (skin) prefs.push(`${skin} кожа`);
-  if (slots.priority) prefs.push(`важен ${slots.priority.toLowerCase()}`);
-  if (!prefs.length) prefs.push('пока опираюсь на отзывы и рейтинг — профиль ещё пустой');
-
   return (
     <Card>
       <div className="aicard__section">
         <div className="aicard__title t-caption-12">твои предпочтения</div>
         <ul className="why__list">
-          {Array.from(new Set(prefs)).map((x) => (
+          {preferences.map((x) => (
             <li key={x} className="t-body-14">
               <TickOk />
               <span>{x}</span>
@@ -80,7 +67,7 @@ export function EvidenceBlock({ productId }: { productId: string }) {
           </span>
         </div>
         <div className="t-body-14 aicard__muted">
-          {p.textureLabel}. Отдушка: {p.fragranceLabel}.
+          {p.textureLabel} · {p.fragranceLabel}
         </div>
       </div>
 
@@ -159,9 +146,8 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /** Scenario 5 — the six evidence buckets, each openable. */
-export function SourcesBlock({ productId }: { productId: string }) {
-  const { profile, openSheet } = useStore();
-  const list = sourcesFor(productId, profile);
+export function SourcesBlock({ productId, list }: { productId: string; list: Source[] }) {
+  const { openSheet } = useStore();
   return (
     <motion.div className="aicard aicard--flush" {...rise}>
       {list.map((s) => (
@@ -232,46 +218,29 @@ export function ContentBlock({ contentIds }: { contentIds: string[] }) {
   );
 }
 
-function RoutineIcon({ time }: { time: RoutineLine['time'] }) {
-  return (
-    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-      {time === 'am' ? (
-        <>
-          <circle cx="13" cy="13" r="6.4" fill="#FFB51C" />
-          <path
-            d="M13 1.5V4M13 22v2.5M1.5 13H4M22 13h2.5M4.87 4.87l1.77 1.77m12.72 12.72 1.77 1.77M4.87 21.13l1.77-1.77M19.36 6.64l1.77-1.77"
-            stroke="#F39A0C" strokeWidth="2" strokeLinecap="round"
-          />
-        </>
-      ) : (
-        <>
-          <path d="M11.4 2.1A10.9 10.9 0 1 0 24 15.2 9.6 9.6 0 0 1 11.4 2.1Z" fill="#8158E7" />
-          <path d="M18 1.5Q18.5 6 23 6.5Q18.5 7 18 11.5Q17.5 7 13 6.5Q17.5 6 18 1.5Z" fill="#A076FF" />
-          <circle cx="23" cy="11.4" r="1.2" fill="#A076FF" />
-        </>
-      )}
-    </svg>
-  );
-}
-
 function RoutineProduct({ productId }: { productId: string }) {
-  const { push } = useStore();
+  const { openProduct, addProduct } = useChatProduct();
   const product = PRODUCTS[productId];
   if (!product) return null;
   const { brand, title } = productLabel(product);
   return (
-    <button
-      type="button"
-      className="rt__product press"
-      onClick={() => push({ name: 'pdp', productId })}
-    >
-      <img src={product.image} alt="" />
-      <span className="rt__details">
-        <span><strong>{brand}</strong> {title}</span>
-        <span className="rt__price">{formatPrice(product.price)}</span>
-      </span>
-      <ChevronRight size={18} color="currentColor" />
-    </button>
+    <div className="rt__product">
+      <button type="button" className="rt__open press" onClick={() => openProduct(productId)}>
+        <span className="rt__photo">
+          <img src={product.image} alt="" />
+          {product.discount > 0 && <span className="rt__sale">{product.discount}%</span>}
+        </span>
+        <span className="rt__details">
+          <span className="rt__category">{product.category}</span>
+          <span className="t-label-14">{brand} {title}</span>
+          <span className="rt__price">
+            <b>{formatPrice(product.price)}</b>
+            {product.oldPrice > product.price && <s>{formatPrice(product.oldPrice)}</s>}
+          </span>
+        </span>
+      </button>
+      <ProductBag productId={productId} onAdd={() => addProduct(productId)} />
+    </div>
   );
 }
 
@@ -283,21 +252,20 @@ export function RoutineBlock({ id, lines }: { id: string; lines: RoutineLine[] }
         const rows = lines.filter((l) => l.time === time);
         if (!rows.length) return null;
         return (
-          <section className={`rt__period rt__period--${time}`} key={time}>
+          <section className="rt__period" key={time}>
             <header className="rt__head">
-              <RoutineIcon time={time} />
-              <h3 className="t-title-17">{time === 'am' ? 'Утро' : 'Вечер'}</h3>
-              <span>{rows.length} {plural(rows.length, 'шаг', 'шага', 'шагов')}</span>
+              <h3 className="t-headline-24">{time === 'am' ? 'утро' : 'вечер'}</h3>
+              <span className="t-body-14">/ {rows.length} {plural(rows.length, 'шаг', 'шага', 'шагов')}</span>
             </header>
             <ol className="rt__steps" role="list">
               {rows.map((row, index) => (
                 <li key={row.step} className="rt__step">
-                  <span className="rt__num" aria-hidden="true">{index + 1}</span>
+                  <span className="rt__num" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                   <div className="rt__copy">
-                    <div className="t-card-15">{row.step}</div>
+                    <div className="t-card-15">{row.step.toLocaleLowerCase('ru')}</div>
                     {row.note && <div className="rt__note t-body-14">{row.note}</div>}
-                    {row.productId && <RoutineProduct productId={row.productId} />}
                   </div>
+                  {row.productId && <RoutineProduct productId={row.productId} />}
                 </li>
               ))}
             </ol>
@@ -310,7 +278,8 @@ export function RoutineBlock({ id, lines }: { id: string; lines: RoutineLine[] }
 
 /** Scenario 6 — the comparison table, inline in the conversation. */
 export function CompareBlock({ productIds }: { productIds: string[] }) {
-  const { openSheet, push, addToCart } = useStore();
+  const { openSheet } = useStore();
+  const { openProduct, addProduct } = useChatProduct();
   const [a, b] = productIds.map((id) => PRODUCTS[id]);
   if (!a || !b) return null;
 
@@ -334,24 +303,14 @@ export function CompareBlock({ productIds }: { productIds: string[] }) {
               <button
                 type="button"
                 className="cmp__photo press"
-                onClick={() => push({ name: 'pdp', productId: p.id })}
+                onClick={() => openProduct(p.id)}
                 aria-label={p.name}
               >
                 <img src={p.image} alt="" />
               </button>
-              <button
-                type="button"
-                className="pcard__bag press"
-                onClick={() => {
-                  addToCart(p.id);
-                  push({ name: 'cart' });
-                }}
-                aria-label={`В корзину ${p.brand}`}
-              >
-                <Bag color="#fff" size={16} />
-              </button>
+              <ProductBag productId={p.id} onAdd={() => addProduct(p.id)} />
             </div>
-            <button type="button" className="cmp__name press" onClick={() => push({ name: 'pdp', productId: p.id })}>
+            <button type="button" className="cmp__name press" onClick={() => openProduct(p.id)}>
               {p.brand}
             </button>
           </div>

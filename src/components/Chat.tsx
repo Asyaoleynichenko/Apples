@@ -143,7 +143,7 @@ export function QuickReplies({
       transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
     >
       <div className="quick__title t-title-17">{noOrphan(title)}</div>
-      <div className="quick__row hscroll">
+      <div className="quick__row hscroll" key={replies.map((r) => r.label).join('|')}>
         {replies.map((r) => (
           <Pill key={r.label} label={r.label} onClick={() => onPick(r)} />
         ))}
@@ -191,9 +191,11 @@ export function ChatInput({
           placeholder={placeholder}
           onFocus={() => onActivate?.()}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) submit();
+          }}
         />
-        <SendButton onClick={submit} />
+        <SendButton onClick={submit} disabled={!onActivate && !value.trim()} />
       </div>
       <div className="disclaimer t-caption-12">
         используем AI для ответов — <span>расскажите как вам</span>

@@ -1,5 +1,5 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { StatusBar, ChatHeader } from '../components/Chrome';
 import { AiBubble, ChatInput, QuickReplies, TypingBubble, UserBubble, Pill } from '../components/Chat';
 import { ProductCard } from '../components/UI';
@@ -13,13 +13,12 @@ import {
   SourcesBlock,
 } from '../components/AiBlocks';
 import { Sparkle, Bulb, Doc, Layers } from '../components/Icons';
-import { useStore } from '../lib/store';
+import { useChatProduct, useStore } from '../lib/store';
 import { useAssistant } from '../lib/useAssistant';
 import { openingLine } from '../lib/ai';
-import { PRODUCTS } from '../data/products';
 import { asset } from '../lib/asset';
 import { noOrphan } from '../lib/copy';
-import type { Conversation, QuickReply } from '../lib/types';
+import type { QuickReply } from '../lib/types';
 
 /** Starter pills from Figma node 240:26779 — labels are source of truth. */
 const STARTERS = [
@@ -75,29 +74,53 @@ function ChatMascot({
 }
 
 export default function Chat() {
-  const { chat, quickReplies, chatContext, back, addToCart, openSheet } = useStore();
+  const { chat, quickReplies, chatContext, chatPosition, back, openSheet } = useStore();
+  const { openProduct, addProduct } = useChatProduct();
   const { run, send, start } = useAssistant();
   const scrollRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
 
-  useEffect(() => {
+  const lastId = chat.at(-1)?.id;
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || chat.length === 0) return;
-    const behavior = reduceMotion ? 'auto' : 'smooth';
-    // A full routine can be taller than the chat. Start at its first step.
-    for (let i = chat.length - 1; i >= 0 && chat[i].role === 'ai'; i--) {
-      if (chat[i].kind !== 'routine') continue;
-      const plan = el.querySelector<HTMLElement>(`[data-routine="${chat[i].id}"]`);
-      if (plan) {
-        // The chat body starts below the header. offsetTop excludes the entrance transform.
-        el.scrollTo({ top: plan.offsetTop, behavior });
-        return;
-      }
-    }
-    el.scrollTo({ top: el.scrollHeight, behavior });
-  }, [chat, quickReplies, reduceMotion]);
+    if (!el || !lastId) return;
+    return () => {
+      chatPosition.current = {
+        lastId,
+        top: el.scrollTop,
+        rows: Array.from(el.querySelectorAll('.hscroll'), (row) => row.scrollLeft),
+      };
+    };
+  }, [lastId, chatPosition]);
 
-  const onQuickReply = (r: QuickReply) => run(r.action, r.value);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !lastId) return;
+    const saved = chatPosition.current;
+    if (saved?.lastId === lastId) {
+      el.scrollTop = saved.top;
+      el.querySelectorAll('.hscroll').forEach((row, i) => { row.scrollLeft = saved.rows[i] ?? 0; });
+      return;
+    }
+    const behavior = reduceMotion ? 'auto' : 'smooth';
+    // Keep the beginning of a long reply visible. The chat body already
+    // includes the header inset, and offsetTop ignores entrance transforms.
+    const body = el.querySelector('.chat-body');
+    const last = chat[chat.length - 1];
+    if (!body || last.kind === 'typing') {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+      return;
+    }
+    let first = chat.length - 1;
+    while (first > 0 && chat[first - 1].role === 'ai') first--;
+    // For recommendations, keep the actual results on screen after the loading beats.
+    const index = chat.findIndex((m, i) => i >= first && (m.kind === 'routine' || m.kind === 'products'));
+    const start = index < 0 ? first : chat[index].kind === 'routine' ? index : Math.max(first, index - 1);
+    const anchor = body.children[start] as HTMLElement | undefined;
+    el.scrollTo({ top: anchor?.offsetTop ?? el.scrollHeight, behavior });
+  }, [chat, chatPosition, lastId, reduceMotion]);
+
+  const onQuickReply = (r: QuickReply) => run(r.action, r.value, r.label);
 
   const started = chat.length > 0;
   const opening = openingLine(chatContext);
@@ -196,14 +219,12 @@ export default function Chat() {
                         {m.productIds.map((id) => (
                           <ProductCard
                             key={id}
+                            inChat
                             productId={id}
                             note={m.notes?.[id]}
                             best={m.bestId === id}
-                            onOpen={() => run(`open:${id}`)}
-                            onAdd={() => {
-                              addToCart(id);
-                              run(`add:${id}`);
-                            }}
+                            onOpen={() => openProduct(id)}
+                            onAdd={() => addProduct(id)}
                           />
                         ))}
                       </motion.div>
@@ -212,11 +233,11 @@ export default function Chat() {
                   case 'checks':
                     return <ChecksBlock key={m.id} title={m.title} items={m.items} />;
                   case 'evidence':
-                    return <EvidenceBlock key={m.id} productId={m.productId} />;
+                    return <EvidenceBlock key={m.id} productId={m.productId} preferences={m.preferences} />;
                   case 'reviews':
                     return <ReviewsBlock key={m.id} productId={m.productId} />;
                   case 'sources':
-                    return <SourcesBlock key={m.id} productId={m.productId} />;
+                    return <SourcesBlock key={m.id} productId={m.productId} list={m.list} />;
                   case 'content':
                     return <ContentBlock key={m.id} contentIds={m.contentIds} />;
                   case 'routine':
@@ -224,7 +245,7 @@ export default function Chat() {
                   case 'compare':
                     return <CompareBlock key={m.id} productIds={m.productIds} />;
                   case 'handoff':
-                    return <HandoffCard key={m.id} />;
+                    return <HandoffCard key={m.id} rows={m.rows} />;
                   case 'memory':
                     return (
                       <motion.div
@@ -258,31 +279,17 @@ export default function Chat() {
 }
 
 /** Scenario 19 — everything the human consultant receives, so nothing is repeated. */
-function HandoffCard() {
-  const { profile, chatContext, conversation } = useStore();
-  const { slots, lastIds } = conversation;
-  const viewed = Array.from(new Set([...lastIds, ...profile.viewed]));
-
-  const rows: [string, string][] = [
-    ['запрос', requestLine(conversation)],
-    ['бюджет', slots.budgetLabel ?? profile.budget ?? 'не назван'],
-    ['тип продукта', slots.type ? PRODUCTS[lastIds[0]]?.category.toLowerCase() ?? '—' : 'не уточнён'],
-    ['предпочтения', [...profile.preferences, ...profile.priorities].join(', ') || 'не указаны'],
-    ['не подходит', [...slots.avoid, ...profile.dislikes].filter((a) => a && a !== 'none').join(', ').toLowerCase() || 'не указано'],
-    ['смотрела', viewed.map((i) => PRODUCTS[i]?.name).filter(Boolean).join(', ') || 'пока ничего'],
-    ['точка входа', chatContext.from],
-  ];
-
+function HandoffCard({ rows }: { rows: [string, string][] }) {
   return (
     <motion.div className="handoff" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
       <div className="handoff__head">
         <span className="handoff__avatar" />
         <div>
           <div className="t-card-15">Мария, консультант</div>
-          <div className="t-caption-12 handoff__status">подключится в течение минуты</div>
+          <div className="t-caption-12 handoff__status">пример передачи диалога</div>
         </div>
       </div>
-      <div className="handoff__ctx t-caption-12">передаю контекст</div>
+      <div className="handoff__ctx t-caption-12">данные для консультанта</div>
       {rows.map(([k, v]) => (
         <div key={k} className="handoff__row">
           <span className="t-caption-12">{k}</span>
@@ -291,14 +298,4 @@ function HandoffCard() {
       ))}
     </motion.div>
   );
-}
-
-function requestLine({ slots, lastIds }: Conversation): string {
-  if (slots.giftFor) return `подарок ${slots.giftFor}`;
-  const bits: string[] = [];
-  if (slots.needLabel) bits.push(slots.needLabel);
-  if (slots.texture) bits.push(slots.texture === 'light' ? 'лёгкая текстура' : 'плотная текстура');
-  if (bits.length) return bits.join(', ');
-  if (lastIds.length) return `подбор в категории «${PRODUCTS[lastIds[0]]?.category.toLowerCase()}»`;
-  return 'подбор ещё не начат';
 }
