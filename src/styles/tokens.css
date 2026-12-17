@@ -40,6 +40,10 @@
   --space-8: 48px;
   /* WCAG 2.2 AA minimum for icon buttons and text controls. */
   --tap: 44px;
+  --action-height: 48px;
+  --press-time: 120ms;
+  --action-gap: var(--space-2);
+  --gutter: var(--space-4);
   /* Nested radius: inner = outer − padding. Outer cards 16, inner controls 8. */
   --radius-sm: 8px;
   --radius-md: 12px;

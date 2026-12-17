@@ -111,14 +111,14 @@ export function TypingBubble() {
 export function Pill({
   label,
   onClick,
-  selected = false,
+  selected,
 }: {
   label: string;
   onClick?: () => void;
   selected?: boolean;
 }) {
   return (
-    <button className={`pill t-label-14 press${selected ? ' pill--on' : ''}`} onClick={onClick}>
+    <button aria-pressed={selected} className={`pill t-label-14 press${selected ? ' pill--on' : ''}`} onClick={onClick}>
       {label.toLocaleLowerCase('ru')}
     </button>
   );

@@ -258,7 +258,9 @@ export function Cart() {
           const { brand, title } = productLabel(p);
           return (
             <div className="cart-line" key={l.productId}>
-              <img className="cart-line__img press" src={p.image} alt="" onClick={() => push({ name: 'pdp', productId: p.id })} />
+              <button type="button" className="press" aria-label={title} onClick={() => push({ name: 'pdp', productId: p.id })}>
+                <img className="cart-line__img" src={p.image} alt="" />
+              </button>
               <div className="cart-line__main">
                 <div className="cart-line__brand">{brand}</div>
                 <div className="cart-line__name">{title}</div>
@@ -297,11 +299,11 @@ export function Cart() {
           </div>
           <div className="cart-line__foot">
             <div className="stepper stepper--off">
-              <button aria-label="Меньше">
+              <button disabled aria-label="Меньше">
                 <Minus color="#c4c4c4" />
               </button>
               <span>0</span>
-              <button aria-label="Больше">
+              <button disabled aria-label="Больше">
                 <Plus color="#c4c4c4" />
               </button>
             </div>

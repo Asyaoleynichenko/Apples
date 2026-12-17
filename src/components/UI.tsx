@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { AppleMark, Bag, Close, Heart, Person, SearchList } from './Icons';
 import { formatPrice, productLabel, PRODUCTS } from '../data/products';
@@ -18,7 +18,7 @@ export function Button({
   disabled?: boolean;
 }) {
   return (
-    <button className={`btn btn--${variant} t-label-14 press`} onClick={onClick} disabled={disabled}>
+    <button type="button" className={`btn btn--${variant} t-label-14 press`} onClick={onClick} disabled={disabled}>
       {children}
     </button>
   );
@@ -207,6 +207,7 @@ export function BottomSheet({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const dragControls = useDragControls();
   return (
     <AnimatePresence>
       {open && (
@@ -221,6 +222,10 @@ export function BottomSheet({
           />
           <motion.div
             className="sheet"
+            role="dialog"
+            aria-label={title ?? 'Действия с товаром'}
+            dragListener={false}
+            dragControls={dragControls}
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
@@ -232,7 +237,7 @@ export function BottomSheet({
               if (info.offset.y > 110 || info.velocity.y > 600) onClose();
             }}
           >
-            <div className="sheet__grabber">
+            <div className="sheet__grabber" onPointerDown={(event) => dragControls.start(event)}>
               <span />
             </div>
             <button className="sheet__close press" onClick={onClose} aria-label="Закрыть">
@@ -280,7 +285,7 @@ export function AiBanner({ variant = 'expert' }: { variant?: 'expert' | 'search'
         <span className="ai-banner__inner fill-send">
           <span className="ai-banner__gloss" />
           <span className="ai-banner__copy">
-            не знаешь, что выбрать?{'\n'}могу подсказать
+            помочь с выбором?{'\n'}спроси меня
           </span>
         </span>
         <span className="ai-banner__blob ai-banner__blob--a" />
@@ -295,7 +300,7 @@ export function AiBanner({ variant = 'expert' }: { variant?: 'expert' | 'search'
       <span className="ai-banner__inner fill-send">
         <span className="ai-banner__gloss" />
         <span className="ai-banner__copy">
-          нужен бьюти совет?{'\n'}давай помогу
+          нужен бьюти-совет?{'\n'}давай помогу
         </span>
       </span>
       <img className="ai-banner__ill" src={asset('mascot-banner-share.png')} alt="" />

@@ -170,14 +170,10 @@ function WhySheet() {
       onClose={closeSheet}
       title="почему это тебе подходит"
       footer={
-        <div className="sheet__actions">
-          <button type="button" className="pill t-label-14 press" onClick={() => openSheet({ name: 'sources', productIds: ids })}>
-            показать источники
-          </button>
-          <button type="button" className="pill t-label-14 press" onClick={closeSheet}>
-            понятно
-          </button>
-        </div>
+        <>
+          <Button onClick={() => openSheet({ name: 'sources', productIds: ids })}>показать источники</Button>
+          <Button variant="ghost" onClick={closeSheet}>понятно</Button>
+        </>
       }
     >
       {checks.length > 0 && (
@@ -288,14 +284,10 @@ function SourcesSheet() {
       onClose={closeSheet}
       title="откуда я это знаю"
       footer={
-        <div className="sheet__actions">
-          <button type="button" className="pill t-label-14 press" onClick={() => openSheet({ name: 'consultant' })}>
-            позвать консультанта
-          </button>
-          <button type="button" className="pill t-label-14 press" onClick={closeSheet}>
-            вернуться к подборке
-          </button>
-        </div>
+        <>
+          <Button onClick={() => openSheet({ name: 'consultant' })}>позвать консультанта</Button>
+          <Button variant="ghost" onClick={closeSheet}>вернуться к подборке</Button>
+        </>
       }
     >
       <div className="sources__lead t-body-14">

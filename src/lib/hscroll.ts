@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-/** Click-drag (and touch) pans any `.hscroll` row, including those nested in a vertical scroller. */
+/** Mouse dragging pans any `.hscroll` row, including those nested in a vertical scroller. */
 export function useHScrollDrag() {
   useEffect(() => {
     const root = document.querySelector('.device');
@@ -14,6 +14,8 @@ export function useHScrollDrag() {
     let dragged = false;
 
     const onDown = (e: PointerEvent) => {
+      // Touch and pen use native scrolling and momentum.
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
       const hit = (e.target as HTMLElement | null)?.closest('.hscroll');
       if (!(hit instanceof HTMLElement) || !root.contains(hit)) return;
       if (hit.scrollWidth <= hit.clientWidth + 1) return;
@@ -39,13 +41,16 @@ export function useHScrollDrag() {
       e.preventDefault();
     };
 
-    const onUp = () => {
-      if (dragged) {
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      if (dragged && event.type === 'pointerup') {
         const block = (e: Event) => {
           e.preventDefault();
           e.stopPropagation();
         };
         root.addEventListener('click', block, { capture: true, once: true });
+        // A release outside the row may not dispatch click.
+        window.setTimeout(() => root.removeEventListener('click', block, true), 0);
       }
       row = null;
       axis = null;

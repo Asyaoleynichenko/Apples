@@ -12,11 +12,11 @@ const rise = {
   transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] as const },
 };
 
-/** Shared shell for every structured answer, matching the handoff card. */
+/** Shared shell for every structured answer. */
 function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <motion.div className="aicard" {...rise}>
-      {title && <div className="aicard__title t-caption-12">{title}</div>}
+      {title && <h3 className="aicard__title t-headline-24">{title}</h3>}
       {children}
     </motion.div>
   );
@@ -44,7 +44,7 @@ export function EvidenceBlock({ productId, preferences }: { productId: string; p
   return (
     <Card>
       <div className="aicard__section">
-        <div className="aicard__title t-caption-12">твои предпочтения</div>
+        <h3 className="aicard__title t-headline-24">твои предпочтения</h3>
         <ul className="why__list">
           {preferences.map((x) => (
             <li key={x} className="t-body-14">
@@ -56,7 +56,7 @@ export function EvidenceBlock({ productId, preferences }: { productId: string; p
       </div>
 
       <div className="aicard__section">
-        <div className="aicard__title t-caption-12">о продукте</div>
+        <h3 className="aicard__title t-headline-24">о продукте</h3>
         <div className="aicard__rating">
           <span className="aicard__star">
             <StarRating size={20} />
@@ -72,7 +72,7 @@ export function EvidenceBlock({ productId, preferences }: { productId: string; p
       </div>
 
       <div className="aicard__section">
-        <div className="aicard__title t-caption-12">покупатели чаще отмечают</div>
+        <h3 className="aicard__title t-headline-24">покупатели чаще отмечают</h3>
           {p.pros.map((x) => (
           <div key={x} className="aicard__sign t-body-14">
             <span className="aicard__icon">
@@ -109,7 +109,7 @@ export function ReviewsBlock({ productId }: { productId: string }) {
         </span>
       </div>
       <div className="aicard__section">
-        <div className="aicard__title t-caption-12">позитив</div>
+        <h3 className="aicard__title t-headline-24">позитив</h3>
         {p.pros.map((x) => (
           <div key={x} className="aicard__sign t-body-14">
             <span className="aicard__icon">
@@ -120,7 +120,7 @@ export function ReviewsBlock({ productId }: { productId: string }) {
         ))}
       </div>
       <div className="aicard__section">
-        <div className="aicard__title t-caption-12">негатив</div>
+        <h3 className="aicard__title t-headline-24">негатив</h3>
         {p.cons.length ? (
           p.cons.map((x) => (
             <div key={x} className="aicard__sign t-body-14">

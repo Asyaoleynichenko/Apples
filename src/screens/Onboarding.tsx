@@ -217,7 +217,7 @@ export default function Onboarding() {
       <AnimatePresence initial={false} mode="wait">
         <motion.div
           key={step}
-          className="onb__body"
+          className="onb__body scroll"
           initial={{ opacity: 0, x: 24 }}
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -16 }}
@@ -293,26 +293,29 @@ export default function Onboarding() {
                   return (
                   <div key={f.key} className="onb__field">
                     <div className="t-title-17">{noOrphan(f.label)}</div>
-                    <button
-                      className="onb__input press"
-                      onClick={() =>
-                        setPicker({ field: f.key, phase: 'search', query: routine[f.key] })
-                      }
-                    >
-                      <span className={`t-body-16${filled ? '' : ' onb__input-placeholder'}`}>
-                        {filled ? routine[f.key] : f.placeholder}
-                      </span>
+                    <div className="onb__input">
+                      <button
+                        className="onb__choose press t-body-16"
+                        onClick={() => setPicker({ field: f.key, phase: 'search', query: routine[f.key] })}
+                      >
+                        <span className={filled ? undefined : 'onb__input-placeholder'}>
+                          {filled ? routine[f.key] : f.placeholder}
+                        </span>
+                      </button>
                       {filled && (
-                        <span
-                          onClick={(e) => {
-                            e.stopPropagation();
+                        <button
+                          className="onb__clear press"
+                          aria-label={`Очистить поле «${f.label}»`}
+                          onClick={() => {
                             setRoutine({ ...routine, [f.key]: '' });
+                            setPickedIds({ ...pickedIds, [f.key]: '' });
+                            if (f.key === 'foundation') setShade(null);
                           }}
                         >
                           <Close size={16} color="#5c5c5c" />
-                        </span>
+                        </button>
                       )}
-                    </button>
+                    </div>
                   </div>
                   );
                 })}
@@ -426,6 +429,7 @@ function ShadePicker({
           <button
             key={name}
             className={`shade__row press${current === name ? ' shade__row--on' : ''}`}
+            aria-pressed={current === name}
             onClick={() => onPick(name)}
           >
             <span className="shade__dot" style={{ background: color }} />

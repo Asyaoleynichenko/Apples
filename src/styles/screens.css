@@ -173,14 +173,22 @@
   gap: 12px;
 }
 .onb__input {
-  height: 44px;
-  background: #fff;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px;
-  width: 100%;
+  align-items: stretch;
+  background: var(--surface);
+}
+.onb__choose {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 10px 12px;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.onb__clear {
+  flex: 0 0 var(--tap);
+  display: grid;
+  place-items: center;
 }
 .onb__input-placeholder {
   color: var(--text-placeholder);
@@ -236,11 +244,13 @@
   flex: 0 0 24px;
 }
 .shade__actions {
-  padding: 32px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: #fff;
+  background: var(--surface);
+}
+.shade__search input {
+  min-width: 0;
+}
+.shade__row {
+  min-height: var(--tap);
 }
 
 /* --------------------------------------------------------------- chat */
@@ -581,6 +591,7 @@
   gap: 24px;
 }
 .tabs__item {
+  min-height: var(--tap);
   padding: 0 0 12px;
   font-size: 16px;
   font-weight: 600;
@@ -630,6 +641,7 @@
   color: var(--text-muted);
 }
 .wishlist__add {
+  flex: none;
   width: var(--tap);
   height: var(--tap);
   border-radius: 50%;
@@ -664,8 +676,8 @@
   padding: 0 16px 16px;
 }
 .chip {
-  flex: 0 0 auto;
-  height: 40px;
+  flex: none;
+  min-height: var(--tap);
   padding: 0 16px;
   border-radius: var(--radius-pill);
   border: 1px solid #e3e3e3;
@@ -690,7 +702,6 @@
   font-weight: 400;
   letter-spacing: 0;
   text-transform: none;
-  height: 40px;
   border-radius: var(--radius-pill);
 }
 
@@ -781,6 +792,9 @@
   flex: 1 1 auto;
   min-height: 0;
   padding: 8px 16px 0;
+}
+.shop:has(.search-banner) .search-list {
+  padding-bottom: calc(132px + env(safe-area-inset-bottom, 0px));
 }
 .search-list__row {
   display: block;
@@ -884,7 +898,8 @@
 /* ---------------------------------------------------------------- pdp */
 
 .pdp__topbar {
-  flex: 0 0 44px;
+  flex: none;
+  min-height: var(--action-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1164,7 +1179,7 @@
 .pdp__stepper {
   flex: 1 1 auto;
   min-width: 0;
-  height: var(--tap);
+  min-height: var(--action-height);
   background: #000;
   color: #fff;
   display: flex;
@@ -1176,8 +1191,9 @@
 }
 .pdp__add span {
   display: block;
-  line-height: 18px;
-  white-space: nowrap;
+  line-height: 20px;
+  padding-block: 8px;
+  text-wrap: balance;
 }
 .pdp__stepper {
   justify-content: space-between;
@@ -1196,7 +1212,7 @@
 .pdp__like {
   flex: 0 0 56px;
   width: 56px;
-  height: var(--tap);
+  min-height: var(--action-height);
   background: #000;
   display: flex;
   align-items: center;
@@ -1271,7 +1287,7 @@
 .cart__head-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 4px;
 }
 .cart__free {
   margin: 0 12px 16px;
@@ -1297,8 +1313,8 @@
   align-items: start;
 }
 .cart-line__img {
-  width: 88px;
-  height: 88px;
+  width: 100%;
+  aspect-ratio: 1;
   object-fit: cover;
   background: var(--soft);
 }
@@ -1327,6 +1343,8 @@
   color: var(--text-secondary);
 }
 .cart-line__foot {
+  flex-wrap: wrap;
+  gap: 8px;
   grid-column: 1 / -1;
   display: flex;
   align-items: flex-end;
@@ -1336,10 +1354,14 @@
 .stepper {
   display: flex;
   align-items: center;
-  gap: 16px;
   background: var(--soft);
-  border-radius: 100px;
-  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+}
+.stepper button {
+  width: var(--tap);
+  height: var(--tap);
+  display: grid;
+  place-items: center;
 }
 .stepper span {
   min-width: 16px;
@@ -1407,7 +1429,8 @@
 }
 .promo-card {
   margin: 0 12px;
-  height: 92px;
+  min-height: 92px;
+  flex-wrap: wrap;
   background: linear-gradient(90deg, #d7d7d7, #ececec);
   display: flex;
   align-items: center;
@@ -1428,6 +1451,7 @@
   font-size: 12px;
 }
 .promo-card__apply {
+  min-height: var(--tap);
   flex: 0 0 auto;
   font-size: 12px;
   font-weight: 600;
@@ -1440,8 +1464,9 @@
   padding: 8px 0 8px 16px;
 }
 .cart__footer {
-  flex: 0 0 auto;
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   padding: 12px;
@@ -1455,6 +1480,7 @@
   color: var(--text-caption);
 }
 .cart__total-value {
+  white-space: nowrap;
   font-size: 20px;
   font-weight: 700;
 }
@@ -1464,7 +1490,7 @@
   text-decoration: line-through;
 }
 .cart__footer .btn {
-  height: 48px;
+  flex: 1 1 200px;
 }
 
 /* ------------------------------------------------------------ profile */
@@ -2098,9 +2124,6 @@
   background: var(--tile);
 }
 .fb__actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   padding-bottom: 8px;
 }
 .fb__reasons {

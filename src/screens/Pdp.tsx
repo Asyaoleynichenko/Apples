@@ -152,11 +152,11 @@ export default function Pdp({ productId }: { productId: string }) {
       <div className="pdp__cta">
         {line ? (
           <div className="pdp__stepper">
-            <button type="button" className="press" onClick={() => setQty(productId, line.qty - 1)}>
+            <button type="button" className="press" aria-label="Меньше" onClick={() => setQty(productId, line.qty - 1)}>
               −
             </button>
             <span>{line.qty} шт.</span>
-            <button type="button" className="press" onClick={() => setQty(productId, line.qty + 1)}>
+            <button type="button" className="press" aria-label="Больше" onClick={() => setQty(productId, line.qty + 1)}>
               +
             </button>
           </div>
@@ -165,7 +165,7 @@ export default function Pdp({ productId }: { productId: string }) {
             <span>добавить в корзину</span>
           </button>
         )}
-        <button type="button" className="pdp__like press" onClick={() => toggleFavorite(productId)} aria-label="В избранное">
+        <button type="button" className="pdp__like press" onClick={() => toggleFavorite(productId)} aria-label="В избранное" aria-pressed={liked}>
           <Heart color="#fff" filled={liked} />
         </button>
       </div>
